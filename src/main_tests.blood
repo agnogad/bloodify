@@ -1,0 +1,294 @@
+namespace app
+
+const SP: str = "root_layer/nav/main/tabs/search/page/stack/base/search_page"
+const LP: str = "root_layer/nav/main/tabs/library/page/stack/base/lib_page"
+
+test "home shows liked songs and shelves" {
+    let t = native.Test.open<State, Msg>(initial_state(), draw, on)
+    assert t.has("root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner/quick/qr0/c0")
+    assert t.text("root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner/quick/qr0/c0/t") == "Liked Songs"
+    assert t.has("root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner/mixes_strip")
+}
+
+test "opening liked songs shows the collection" {
+    let t = native.Test.open<State, Msg>(initial_state(), draw, on)
+    t.tap("root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner/quick/qr0/c0")
+    assert t.has("root_layer/nav/main/tabs/home/page/stack/collection")
+    assert t.text("root_layer/nav/main/tabs/home/page/stack/collection/coll_scroll/coll_inner/hero/title") == "Liked Songs"
+    t.back()
+    assert !t.has("root_layer/nav/main/tabs/home/page/stack/collection")
+}
+
+test "searching shows results and plays a track" {
+    let t = native.Test.open<State, Msg>(initial_state(), draw, on)
+    t.open_tab("root_layer/nav/main/tabs/search")
+    assert t.text("${SP}/head/t") == "Search"
+    t.type_text("${SP}/search_row/pill/search_field", "yellow")
+    t.submit("${SP}/search_row/pill/search_field")
+    let search = "{\"videos\":[{\"id\":\"abc123\",\"title\":\"Yellow\",\"artist\":\"Coldplay\",\"views\":\"1B\",\"duration\":\"4:29\"}],\"albums\":[],\"communityPlaylists\":[]}"
+    t.reply("http", 200, search)
+    assert t.text("${SP}/search_scroll/res_abc123/info/title") == "Yellow"
+    assert t.app.state.search.results.len() == 1
+    t.tap("${SP}/search_scroll/res_abc123")
+    assert t.app.state.player.playing
+    assert t.app.state.player.loading
+    assert t.called("audio", "resolve").contains("abc123")
+    t.reply("audio", 200, "{\"url\":\"https://example.com/audio.m4a\",\"source\":\"test\",\"duration\":269.0}")
+    assert t.called("audio", "load").contains("example.com/audio.m4a")
+    assert t.text("root_layer/nav/main/tabs/search/page/mini_wrap/mini_card/mini_row/tap/meta/title") == "Yellow"
+    t.emit("audio", "state", "{\"playing\":true,\"position\":12.0,\"duration\":269.0,\"ended\":false,\"loading\":false,\"error\":\"\"}")
+    assert t.app.state.player.position > 11.0
+    assert t.text("root_layer/nav/main/tabs/search/page/mini_wrap/mini_card/mini_row/tap/meta/title") == "Yellow"
+}
+
+test "liking a search result saves it" {
+    let t = native.Test.open<State, Msg>(initial_state(), draw, on)
+    t.open_tab("root_layer/nav/main/tabs/search")
+    t.type_text("${SP}/search_row/pill/search_field", "yellow")
+    t.submit("${SP}/search_row/pill/search_field")
+    t.reply("http", 200, "{\"videos\":[{\"id\":\"abc123\",\"title\":\"Yellow\",\"artist\":\"Coldplay\",\"duration\":\"4:29\"}],\"albums\":[],\"communityPlaylists\":[]}")
+    t.tap("${SP}/search_scroll/res_abc123/like")
+    assert t.app.state.favorites.len() == 1
+    assert t.app.state.favorites[0].id == "abc123"
+    assert t.app.state.toast == "Added to Liked Songs"
+}
+
+test "create a playlist from the library" {
+    let t = native.Test.open<State, Msg>(initial_state(), draw, on)
+    t.open_tab("root_layer/nav/main/tabs/library")
+    t.tap("${LP}/lib_head/add")
+    assert t.has("root_layer/nav/sheet/create_sheet")
+    t.type_text("root_layer/nav/sheet/create_sheet/body/name", "Road trip")
+    t.tap("root_layer/nav/sheet/create_sheet/body/actions/create_wrap/create")
+    assert t.app.state.playlists.len() == 1
+    assert t.app.state.playlists[0].name == "Road trip"
+    assert !t.has("root_layer/nav/sheet")
+    let pid = t.app.state.playlists[0].id.clone()
+    assert t.has("${LP}/lib_scroll/lib_rows/row_pl_${pid}")
+}
+
+test "empty liked songs invites finding music" {
+    let t = native.Test.open<State, Msg>(initial_state(), draw, on)
+    t.tap("root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner/quick/qr0/c0")
+    assert t.has("root_layer/nav/main/tabs/home/page/stack/collection/coll_scroll/coll_inner/tracks/empty/t")
+    t.tap("root_layer/nav/main/tabs/home/page/stack/collection/coll_scroll/coll_inner/tracks/browse/find")
+    assert t.has("${SP}")
+}
+
+test "add sheet filters playlists and toggles tracks" {
+    let s = initial_state()
+    let v1 = Video { id: "v1", title: "Song One", artist: "Artist", duration: "3:00" }
+    let v2 = Video { id: "v2", title: "Song Two", artist: "Artist", duration: "3:00" }
+    s.playlists = [
+        UserPlaylist { id: "local-p1", name: "Road Trip", is_public: true, tracks: [v1.clone()] },
+        UserPlaylist { id: "local-p2", name: "Late Night", is_public: false, tracks: [v2.clone()] }
+    ]
+    s.favorites = [v2.clone()]
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.open_tab("root_layer/nav/main/tabs/search")
+    t.type_text("${SP}/search_row/pill/search_field", "song")
+    t.submit("${SP}/search_row/pill/search_field")
+    t.reply("http", 200, "{\"videos\":[{\"id\":\"v1\",\"title\":\"Song One\",\"artist\":\"Artist\",\"duration\":\"3:00\"}],\"albums\":[],\"communityPlaylists\":[]}")
+    t.tap("${SP}/search_scroll/res_v1/more")
+    assert t.has("root_layer/nav/sheet/song_sheet")
+    t.tap("root_layer/nav/sheet/song_sheet/add")
+    assert t.has("root_layer/nav/sheet/add_sheet")
+    assert t.has("root_layer/nav/sheet/add_sheet/add_scroll/liked_row")
+    assert t.has("root_layer/nav/sheet/add_sheet/add_scroll/pl_local-p1")
+    assert t.has("root_layer/nav/sheet/add_sheet/add_scroll/pl_local-p2")
+    t.type_text("root_layer/nav/sheet/add_sheet/search_wrap/search_box/search", "night")
+    assert !t.has("root_layer/nav/sheet/add_sheet/add_scroll/pl_local-p1")
+    assert !t.has("root_layer/nav/sheet/add_sheet/add_scroll/liked_row")
+    assert t.has("root_layer/nav/sheet/add_sheet/add_scroll/pl_local-p2")
+    t.tap("root_layer/nav/sheet/add_sheet/add_scroll/pl_local-p2")
+    assert !t.has("root_layer/nav/sheet")
+    assert t.app.state.playlists[1].tracks.len() == 2
+    assert t.app.state.playlists[1].tracks[1].id == "v1"
+    assert t.app.state.toast == "Added \"Song One\" to \"Late Night\""
+    // reopening and tapping the same playlist removes it again
+    t.tap("${SP}/search_scroll/res_v1/more")
+    t.tap("root_layer/nav/sheet/song_sheet/add")
+    t.tap("root_layer/nav/sheet/add_sheet/add_scroll/pl_local-p2")
+    assert t.app.state.playlists[1].tracks.len() == 1
+    assert t.app.state.toast == "Removed from \"Late Night\""
+}
+
+test "playlist settings rename, privacy, remove songs and delete" {
+    let s = initial_state()
+    let v1 = Video { id: "v1", title: "Song One", artist: "Artist", duration: "3:00" }
+    let v2 = Video { id: "v2", title: "Song Two", artist: "Artist", duration: "3:00" }
+    s.token = "test-token"
+    s.playlists = [UserPlaylist { id: "local-p1", name: "Road Trip", is_public: true, tracks: [v1.clone(), v2.clone()] }]
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.open_tab("root_layer/nav/main/tabs/library")
+    t.tap("${LP}/lib_scroll/lib_rows/row_pl_local-p1")
+    assert t.app.state.coll.open
+    let coll = "root_layer/nav/main/tabs/library/page/stack/collection/coll_scroll/coll_inner"
+    t.tap("${coll}/coll_top/more")
+    assert t.has("root_layer/nav/sheet/pls_sheet")
+    assert t.text("root_layer/nav/sheet/pls_sheet/pls_head/meta/n") == "Road Trip"
+    assert t.text("root_layer/nav/sheet/pls_sheet/pls_head/meta/s") == "Public · 2 songs"
+    // rename in a separate sheet
+    t.tap("root_layer/nav/sheet/pls_sheet/actions/rename")
+    assert t.has("root_layer/nav/sheet/rename_sheet")
+    t.type_text("root_layer/nav/sheet/rename_sheet/body/name", "Summer Drive")
+    t.tap("root_layer/nav/sheet/rename_sheet/body/actions/save_wrap/save")
+    assert !t.has("root_layer/nav/sheet")
+    assert t.app.state.playlists[0].name == "Summer Drive"
+    assert t.app.state.coll.title == "Summer Drive"
+    assert t.text("${coll}/hero/title") == "Summer Drive"
+    // make private from settings
+    t.tap("${coll}/coll_top/more")
+    t.tap("root_layer/nav/sheet/pls_sheet/actions/vis")
+    assert !t.app.state.playlists[0].is_public
+    assert t.app.state.toast == "\"Summer Drive\" is now private."
+    assert t.text("${coll}/hero/sub_row/sub") == "Private playlist · 2 songs"
+    // remove songs sheet keeps settings context open and updates tracks
+    t.tap("${coll}/coll_top/more")
+    t.tap("root_layer/nav/sheet/pls_sheet/actions/remove")
+    assert t.has("root_layer/nav/sheet/remove_sheet")
+    t.tap("root_layer/nav/sheet/remove_sheet/remove_scroll/rt_v1/rm")
+    assert t.app.state.playlists[0].tracks.len() == 1
+    assert t.app.state.playlists[0].tracks[0].id == "v2"
+    assert t.has("root_layer/nav/sheet/remove_sheet")
+    assert !t.has("root_layer/nav/sheet/remove_sheet/remove_scroll/rt_v1")
+    t.tap("root_layer/nav/sheet/remove_sheet/head/x")
+    assert !t.has("root_layer/nav/sheet")
+    // delete confirms first; cancel keeps it, accept deletes it
+    t.tap("${coll}/coll_top/more")
+    t.tap("root_layer/nav/sheet/pls_sheet/actions/delete")
+    assert t.has("root_layer/confirm_backdrop")
+    assert t.app.state.confirm_title == "Delete playlist?"
+    t.tap("root_layer/confirm_backdrop/confirm_card/acts/cancel")
+    assert !t.has("root_layer/confirm_backdrop")
+    assert t.app.state.playlists.len() == 1
+    t.tap("${coll}/coll_top/more")
+    t.tap("root_layer/nav/sheet/pls_sheet/actions/delete")
+    t.tap("root_layer/confirm_backdrop/confirm_card/acts/ok")
+    assert t.app.state.playlists.len() == 0
+    assert t.app.state.toast == "Deleted \"Summer Drive\"."
+    assert !t.app.state.coll.open
+}
+
+test "owner room flow: create with playlist, invite, settings, edit, add, clear, end" {
+    let s = initial_state()
+    let v1 = Video { id: "v1", title: "Song One", artist: "Artist One", duration: "3:00" }
+    let v2 = Video { id: "v2", title: "Song Two", artist: "Artist Two", duration: "3:00" }
+    s.token = "test-token"
+    s.user = .Some(AuthUser { id: "u1", email: "alex@example.com", name: "Alex Rivera" })
+    s.playlists = [UserPlaylist { id: "local-p1", name: "Road Trip", is_public: true, tracks: [v1.clone(), v2.clone()] }]
+    s.friends.friends = [Friend { id: "u2", name: "Maya Chen", friendship_id: "f1" }]
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.open_tab("root_layer/nav/main/tabs/library")
+    t.tap("${LP}/lib_scroll/lib_rows/row_pl_local-p1")
+    let coll = "root_layer/nav/main/tabs/library/page/stack/collection/coll_scroll/coll_inner"
+    t.tap("${coll}/coll_top/more")
+    t.tap("root_layer/nav/sheet/pls_sheet/actions/room")
+    assert !t.has("root_layer/nav/sheet")
+    assert t.has("root_layer/nav/room_sheet")
+    assert t.app.state.room.tracks.len() == 2
+    assert t.app.state.room.title_input == "Road Trip"
+    t.tap("root_layer/nav/room_sheet/room_sheet_root/body/create")
+    assert t.app.state.room.loading
+    assert t.called("http", "fetch").contains("/rooms")
+    let room_one = "{\"room\":{\"code\":\"A7K9M2X\",\"title\":\"Road Trip\",\"ownerId\":\"u1\",\"ownerName\":\"Alex Rivera\",\"queue\":[{\"id\":\"v1\",\"title\":\"Song One\",\"artist\":\"Artist One\",\"duration\":\"3:00\"},{\"id\":\"v2\",\"title\":\"Song Two\",\"artist\":\"Artist Two\",\"duration\":\"3:00\"}],\"currentIndex\":0,\"isPlaying\":false,\"isShared\":false,\"positionMs\":0,\"maxMembers\":4,\"members\":[{\"id\":\"u1\",\"name\":\"Alex Rivera\",\"isOwner\":true}]},\"memberId\":\"u1\",\"ok\":true}"
+    t.reply("http", 200, room_one)
+    assert t.app.state.room.show
+    assert t.app.state.room.room is .Some(_)
+    assert t.text("root_layer/nav/room/room_root/room_head/room_title") == "Alex Rivera's Room"
+    assert t.text("root_layer/nav/room/room_root/queue_head/qh_meta/qt") == "Queue"
+    assert t.text("root_layer/nav/room/room_root/queue_head/qh_meta/qs") == "Loading song..."
+    assert t.has("root_layer/nav/room/room_root/room_queue/rq_0")
+    assert t.has("root_layer/nav/room/room_root/room_queue/rq_1")
+    assert t.has("root_layer/nav/room/room_root/room_bottom/b_shuffle")
+    // invite sheet
+    t.tap("root_layer/nav/room/room_root/room_head/room_meta/invite_btn")
+    assert t.has("root_layer/nav/room_invite")
+    assert t.text("root_layer/nav/room_invite/invite_root/copy_wrap/copy_btn/l") == "Copy code · A7K9M2X"
+    t.tap("root_layer/nav/room_invite/invite_root/friends_scroll/fr_u2/act")
+    t.reply("http", 200, "{\"friends\":[{\"id\":\"u2\",\"name\":\"Maya Chen\",\"friendshipId\":\"f1\"}],\"incomingRequests\":[],\"outgoingRequests\":[]}")
+    t.reply("http", 200, "{\"ok\":true}")
+    assert t.app.state.room.invited.len() == 1
+    assert t.app.state.toast == "Invite sent"
+    t.tap("root_layer/nav/room_invite/invite_root/top_row/x")
+    assert !t.has("root_layer/nav/room_invite")
+    // room settings: shared queue toggle
+    t.app.state.player.loading = false
+    t.tap("root_layer/nav/room/room_root/room_head/room_meta/settings_btn")
+    assert t.has("root_layer/nav/room_settings")
+    t.tap("root_layer/nav/room_settings/rsettings_root/shared_row")
+    let room_shared = "{\"room\":{\"code\":\"A7K9M2X\",\"title\":\"Road Trip\",\"ownerId\":\"u1\",\"ownerName\":\"Alex Rivera\",\"queue\":[{\"id\":\"v1\",\"title\":\"Song One\",\"artist\":\"Artist One\",\"duration\":\"3:00\"},{\"id\":\"v2\",\"title\":\"Song Two\",\"artist\":\"Artist Two\",\"duration\":\"3:00\"}],\"currentIndex\":0,\"isPlaying\":false,\"isShared\":true,\"positionMs\":0,\"maxMembers\":4,\"members\":[{\"id\":\"u1\",\"name\":\"Alex Rivera\",\"isOwner\":true},{\"id\":\"u2\",\"name\":\"Maya Chen\",\"isOwner\":false}]},\"memberId\":\"u1\",\"ok\":true}"
+    t.reply("http", 200, room_shared)
+    assert t.app.state.room.room is .Some(_)
+    assert t.text("root_layer/nav/room/room_root/queue_head/qh_meta/qs") == "Shared • Playing Road Trip"
+    assert t.app.state.toast == "Shared queue enabled"
+    t.tap("root_layer/nav/room_settings/rsettings_root/title_row/x")
+    // edit mode and remove second track
+    t.tap("root_layer/nav/room/room_root/queue_head/edit")
+    assert t.app.state.room.edit_queue
+    t.tap("root_layer/nav/room/room_root/room_queue/rq_1/rm")
+    let room_removed = "{\"room\":{\"code\":\"A7K9M2X\",\"title\":\"Road Trip\",\"ownerId\":\"u1\",\"ownerName\":\"Alex Rivera\",\"queue\":[{\"id\":\"v1\",\"title\":\"Song One\",\"artist\":\"Artist One\",\"duration\":\"3:00\"}],\"currentIndex\":0,\"isPlaying\":false,\"isShared\":true,\"positionMs\":0,\"maxMembers\":4,\"members\":[{\"id\":\"u1\",\"name\":\"Alex Rivera\",\"isOwner\":true}]},\"memberId\":\"u1\",\"ok\":true}"
+    t.reply("http", 200, room_removed)
+    let rr = t.app.state.room.room.clone().unwrap_or(Room {})
+    assert rr.queue.len() == 1
+    assert t.app.state.room.edit_queue
+    // add sheet search and add
+    t.tap("root_layer/nav/room/room_root/room_bottom/b_add")
+    assert t.has("root_layer/nav/room_add")
+    t.type_text("root_layer/nav/room_add/radd_root/search_row/rsearch", "bohemian")
+    t.submit("root_layer/nav/room_add/radd_root/search_row/rsearch")
+    t.reply("http", 200, "{\"videos\":[{\"id\":\"v3\",\"title\":\"Bohemian Rhapsody\",\"artist\":\"Queen\",\"duration\":\"5:55\"}],\"albums\":[],\"communityPlaylists\":[]}")
+    assert t.app.state.room.add_results.len() == 1
+    assert t.has("root_layer/nav/room_add/radd_root/radd_scroll/rr_v3")
+    t.tap("root_layer/nav/room_add/radd_root/radd_scroll/rr_v3/add")
+    assert !t.has("root_layer/nav/room_add")
+    let room_added = "{\"room\":{\"code\":\"A7K9M2X\",\"title\":\"Road Trip\",\"ownerId\":\"u1\",\"ownerName\":\"Alex Rivera\",\"queue\":[{\"id\":\"v1\",\"title\":\"Song One\",\"artist\":\"Artist One\",\"duration\":\"3:00\"},{\"id\":\"v3\",\"title\":\"Bohemian Rhapsody\",\"artist\":\"Queen\",\"duration\":\"5:55\"}],\"currentIndex\":0,\"isPlaying\":false,\"isShared\":true,\"positionMs\":0,\"maxMembers\":4,\"members\":[{\"id\":\"u1\",\"name\":\"Alex Rivera\",\"isOwner\":true}]},\"memberId\":\"u1\",\"ok\":true}"
+    t.reply("http", 200, room_added)
+    assert t.text("root_layer/nav/room/room_root/room_queue/rq_1/m/t") == "Bohemian Rhapsody"
+    // clear queued tracks and end room confirm
+    t.tap("root_layer/nav/room/room_root/queue_head/clear")
+    assert t.app.state.toast == "Queue cleared"
+    assert !t.has("root_layer/nav/room/room_root/room_queue/rq_1")
+    t.tap("root_layer/nav/room/room_root/room_head/room_meta/leave_pill")
+    assert t.app.state.confirm_title == "End room?"
+    assert t.app.state.confirm_message == "This will disconnect all listeners and close the room."
+    t.tap("root_layer/confirm_backdrop/confirm_card/acts/ok")
+    assert t.app.state.room.room is .None
+    assert !t.app.state.room.show
+    assert t.app.state.toast == "Left the room"
+    assert !t.has("root_layer/nav/room")
+}
+
+test "guest joins shared room by code and leave asks first" {
+    let s = initial_state()
+    s.token = "test-token"
+    s.user = .Some(AuthUser { id: "u3", email: "guest@example.com", name: "Guest Listener" })
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.open_tab("root_layer/nav/main/tabs/search")
+    t.tap("${SP}/head/join")
+    assert t.has("root_layer/nav/join_sheet")
+    t.type_text("root_layer/nav/join_sheet/join_root/body/rcode", "a7k9m2x")
+    t.tap("root_layer/nav/join_sheet/join_root/body/join")
+    let joined = "{\"room\":{\"code\":\"A7K9M2X\",\"title\":\"Chill Session\",\"ownerId\":\"u1\",\"ownerName\":\"Maya Chen\",\"queue\":[{\"id\":\"v1\",\"title\":\"Song One\",\"artist\":\"Artist One\",\"duration\":\"3:00\"},{\"id\":\"v2\",\"title\":\"Song Two\",\"artist\":\"Artist Two\",\"duration\":\"3:00\",\"addedById\":\"u2\",\"addedByName\":\"Maya Chen\"}],\"currentIndex\":0,\"isPlaying\":false,\"isShared\":true,\"positionMs\":0,\"maxMembers\":4,\"members\":[{\"id\":\"u1\",\"name\":\"Maya Chen\",\"isOwner\":true},{\"id\":\"u3\",\"name\":\"Guest Listener\",\"isOwner\":false}]},\"memberId\":\"u3\",\"ok\":true}"
+    t.reply("http", 200, joined)
+    assert t.app.state.room.member_id == "u3"
+    assert t.text("root_layer/nav/room/room_root/room_head/room_title") == "Maya Chen's Room"
+    assert !t.has("root_layer/nav/room/room_root/room_head/room_meta/settings_btn")
+    assert t.has("root_layer/nav/room/room_root/room_bottom/b_add")
+    assert !t.has("root_layer/nav/room/room_root/room_bottom/b_shuffle")
+    assert t.text("root_layer/nav/room/room_root/room_queue/rq_1/m/sub/a") == "Artist Two • Maya Chen"
+    // shared rooms allow guests to edit their own picks
+    assert t.has("root_layer/nav/room/room_root/queue_head/edit")
+    assert !t.has("root_layer/nav/room/room_root/queue_head/clear")
+    t.tap("root_layer/nav/room/room_root/room_head/room_meta/leave_pill")
+    assert t.app.state.confirm_title == "Leave room?"
+    assert t.app.state.confirm_message == "You will stop syncing playback with this room."
+    t.tap("root_layer/confirm_backdrop/confirm_card/acts/cancel")
+    assert !t.app.state.confirm_open
+    assert t.app.state.room.show
+    t.tap("root_layer/nav/room/room_root/room_head/room_meta/leave_pill")
+    t.tap("root_layer/confirm_backdrop/confirm_card/acts/ok")
+    assert !t.app.state.room.show
+    assert t.app.state.room.room is .None
+    assert t.app.state.toast == "Left the room"
+}

@@ -1,0 +1,136 @@
+namespace app
+
+pub fn track_row(mut v: native.View<Msg>, key: str, index: u64, video: Video, liked: bool, show_like: bool, move on_tap: Msg, move on_more: Msg, move on_like: Msg) {
+    v.row(key, native.Style { dir: .Row, align: .Center, padding_left: 18.0, padding_right: 8.0, padding_y: 5.0, press_opacity: 0.65 }) { v =>
+        v.on_press(on_tap.clone())
+        artwork(mut v, "art", video.art(), 48.0, 4.0)
+        v.col("info", native.Style { flex: 1.0, padding_left: 12.0, padding_right: 4.0, gap: 2.0 }) { v =>
+            v.lines("title", video.title.clone(), 1, native.Style { font_size: 13.0, weight: .Semibold, color: WHITE })
+            v.lines("artist", video.artist.clone(), 1, native.Style { font_size: 11.0, color: MUTED })
+        }
+        if show_like {
+            v.col("like", native.Style { width: 34.0, height: 36.0, align: .Center, justify: .Center, press_opacity: 0.5 }) { v =>
+                v.on_press(on_like.clone())
+                icon(mut v, "i", if liked { "heart" } else { "heart_o" }, 20.0, if liked { GREEN } else { MUTED })
+            }
+        }
+        v.col("more", native.Style { width: 32.0, height: 36.0, align: .Center, justify: .Center, press_opacity: 0.5 }) { v =>
+            v.on_press(on_more.clone())
+            icon(mut v, "i", "more", 20.0, MUTED)
+        }
+        let _ = index
+    }
+}
+
+pub fn album_card(mut v: native.View<Msg>, key: str, album: MusicAlbum, move on_tap: Msg) {
+    v.col(key, native.Style { width: 150.0, gap: 8.0, press_opacity: 0.7 }) { v =>
+        v.on_press(on_tap.clone())
+        artwork(mut v, "art", album.art(), 150.0, 6.0)
+        v.col("meta", native.Style { gap: 3.0 }) { v =>
+            v.lines("title", album.title.clone(), 2, native.Style { font_size: 12.5, weight: .Bold, color: WHITE, line_height: 16.0 })
+            v.text("artist", "Album · ${album.artist}", native.Style { font_size: 11.0, color: MUTED, line_height: 14.0 })
+        }
+    }
+}
+
+pub fn search_playlist_card(mut v: native.View<Msg>, key: str, title_text: str, subtitle: str, art: str, community: bool, move on_tap: Msg) {
+    v.col(key, native.Style { flex: 1.0, padding: 8.0, radius: 8.0, background: native.rgb(0x181818), gap: 8.0, press_opacity: 0.75 }) { v =>
+        v.on_press(on_tap.clone())
+        v.stack("pic") { v =>
+            square_image(mut v, "art", art, native.rgb(0x282828), 6.0)
+            if community {
+                v.col("badge", native.Style { position: .Absolute, left: 6.0, top: 6.0, width: 26.0, height: 26.0, radius: 13.0, align: .Center, justify: .Center, background: native.BLACK.fade(0.72) }) { v =>
+                    icon(mut v, "i", "queue", 13.0, GREEN)
+                }
+            }
+        }
+        v.col("meta", native.Style { gap: 3.0 }) { v =>
+            v.lines("title", title_text.clone(), 1, native.Style { font_size: 13.0, weight: .Bold, color: WHITE })
+            v.lines("sub", subtitle.clone(), 2, native.Style { font_size: 11.0, color: MUTED, line_height: 14.0 })
+        }
+    }
+}
+
+pub fn square_image(mut v: native.View<Msg>, key: str, url: str, fallback: native.Color, radius: f32) {
+    if url.len() > 0 {
+        v.image(key, url, .Cover, native.Style { width_pct: 100.0, aspect: 1.0, radius, background: fallback })
+    } else {
+        v.col(key, native.Style { width_pct: 100.0, aspect: 1.0, radius, background: fallback, align: .Center, justify: .Center }) { v =>
+            icon(mut v, "i", "queue", 42.0, MUTED)
+        }
+    }
+}
+
+pub fn library_row(mut v: native.View<Msg>, key: str, title_text: str, subtitle: str, art: str, liked: bool, show_badge: bool, av_url: str, av_name: str, has_long: bool, move on_tap: Msg, move on_long: Msg) {
+    v.row(key, native.Style { dir: .Row, align: .Center, gap: 12.0, padding_y: 5.0, padding_left: 6.0, padding_right: 2.0, press_opacity: 0.65 }) { v =>
+        v.on_press(on_tap.clone())
+        if has_long { v.on_long_press(on_long.clone()) }
+        if liked {
+            v.col("liked", native.Style { width: 52.0, height: 52.0, radius: 4.0, align: .Center, justify: .Center, background: native.rgb(0x5364D6), gradient_to: native.rgb(0x9BB8F0), gradient_angle: 135.0 }) { v =>
+                icon(mut v, "i", "heart", 22.0, WHITE)
+            }
+        } else {
+            artwork(mut v, "art", art, 52.0, 4.0)
+        }
+        v.col("meta", native.Style { flex: 1.0, gap: 3.0 }) { v =>
+            v.row("title_row", native.Style { dir: .Row, align: .Center, gap: 6.0 }) { v =>
+                v.lines("title", title_text.clone(), 1, native.Style { shrink: 1.0, font_size: 13.0, weight: .Bold, color: WHITE })
+                if show_badge { avatar(mut v, "badge", av_url.clone(), av_name.clone(), 16.0) }
+            }
+            v.lines("sub", subtitle.clone(), 1, native.Style { font_size: 10.0, color: MUTED })
+        }
+        icon(mut v, "go", "chevron", 20.0, MUTED)
+    }
+}
+
+pub fn primary_button(mut v: native.View<Msg>, key: str, label: str, move msg: Msg, enabled: bool) {
+    v.row(key, native.Style { dir: .Row, align: .Center, justify: .Center, height: 48.0, radius: 24.0, background: if enabled { GREEN } else { native.rgb(0x2A2A2A) }, press_opacity: 0.8 }) { v =>
+        if enabled { v.on_press(msg.clone()) }
+        v.text("l", label, native.Style { font_size: 15.0, weight: .Bold, color: if enabled { BLACK } else { MUTED } })
+    }
+}
+
+pub fn ghost_button(mut v: native.View<Msg>, key: str, label: str, move msg: Msg) {
+    v.row(key, native.Style { dir: .Row, align: .Center, justify: .Center, height: 48.0, radius: 24.0, border_width: 1.0, border_color: native.rgb(0x727272), press_opacity: 0.8 }) { v =>
+        v.on_press(msg.clone())
+        v.text("l", label, native.Style { font_size: 15.0, weight: .Bold, color: WHITE })
+    }
+}
+
+pub fn sheet_header(mut v: native.View<Msg>, title_text: str) {
+    v.row("sheet_head", native.Style { dir: .Row, align: .Center, justify: .Between, padding_x: 20.0, padding_top: 18.0, padding_bottom: 12.0 }) { v =>
+        v.text("t", title_text.clone(), native.Style { font_size: 19.0, weight: .Heavy, color: WHITE })
+        v.col("x", native.Style { width: 32.0, height: 32.0, align: .Center, justify: .Center, press_opacity: 0.5 }) { v =>
+            v.on_press(.CloseSheet)
+            icon(mut v, "i", "close", 20.0, MUTED)
+        }
+    }
+}
+
+pub fn toast_overlay(s: State, bottom: f32, mut v: native.View<Msg>) {
+    if s.toast.len() == 0 { return }
+    v.col("toast_overlay", native.Style { position: .Absolute, left: 16.0, right: 16.0, bottom, align: .Center }) { v =>
+        v.col("toast_${s.toast_id}", native.Style { padding_x: 16.0, padding_y: 12.0, radius: 8.0, background: native.rgb(0x333333), max_width: 360.0 }) { v =>
+            v.lines("t", s.toast.clone(), 2, native.Style { font_size: 13.5, weight: .Medium, color: WHITE, line_height: 18.0 })
+        }
+    }
+}
+
+pub fn confirm_overlay(s: State, mut v: native.View<Msg>) {
+    v.col("confirm_backdrop", native.Style { position: .Absolute, left: 0.0, right: 0.0, top: 0.0, bottom: 0.0, background: native.BLACK.fade(0.62), align: .Center, justify: .Center, padding: 28.0 }) { v =>
+        v.col("confirm_card", native.Style { width_pct: 100.0, max_width: 340.0, background: native.rgb(0x282828), radius: 14.0, padding: 22.0, gap: 10.0 }) { v =>
+            v.text("t", s.confirm_title.clone(), native.Style { font_size: 19.0, weight: .Heavy, color: WHITE })
+            v.lines("m", s.confirm_message.clone(), 3, native.Style { font_size: 14.0, color: MUTED, line_height: 20.0 })
+            v.row("acts", native.Style { dir: .Row, justify: .End, gap: 8.0, padding_top: 8.0 }) { v =>
+                v.col("cancel", native.Style { padding_x: 18.0, padding_y: 10.0, radius: 20.0, press_opacity: 0.6 }) { v =>
+                    v.on_press(.ConfirmCancel)
+                    v.text("l", "Cancel", native.Style { font_size: 15.0, weight: .Bold, color: WHITE })
+                }
+                v.col("ok", native.Style { padding_x: 18.0, padding_y: 10.0, radius: 20.0, background: RED, press_opacity: 0.7 }) { v =>
+                    v.on_press(.ConfirmAccept)
+                    v.text("l", s.confirm_label.clone(), native.Style { font_size: 15.0, weight: .Bold, color: WHITE })
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,1585 @@
+namespace app
+
+// ---------- JSON helpers ----------
+
+pub fn video_json(v: Video) -> str {
+    let out = "{\"id\":${native.quoted(v.id)},\"title\":${native.quoted(v.title)},\"artist\":${native.quoted(v.artist)},\"views\":${native.quoted(v.views)},\"duration\":${native.quoted(v.duration)}"
+    if v.audio_url is .Some(u) { if u.len() > 0 { out.push(",\"audioUrl\":${native.quoted(u)}") } }
+    if v.artwork_url is .Some(a) { if a.len() > 0 { out.push(",\"artworkUrl\":${native.quoted(a)}") } }
+    out.push("}")
+    out
+}
+
+pub fn album_json(a: MusicAlbum) -> str {
+    let out = "{\"playlistId\":${native.quoted(a.playlist_id)},\"title\":${native.quoted(a.title)},\"artist\":${native.quoted(a.artist)},\"coverVideoId\":${native.quoted(a.cover_video_id)}"
+    if a.cover_url is .Some(u) { if u.len() > 0 { out.push(",\"coverUrl\":${native.quoted(u)}") } }
+    out.push("}")
+    out
+}
+
+pub fn error_text(body: str) -> str {
+    let e = std.json.decode<ErrorBody>(body) catch { _ => ErrorBody {} }
+    if e.error.len() > 0 { return e.error }
+    if e.message.len() > 0 { return e.message }
+    ""
+}
+
+pub fn has_req(s: State, kind: str) -> bool {
+    for r in s.reqs { if r.kind == kind { return true } }
+    false
+}
+
+pub fn find_playlist(s: State, id: str) -> Option<UserPlaylist> {
+    for p in s.playlists { if p.id == id { return Option<UserPlaylist>.Some(p.clone()) } }
+    Option<UserPlaylist>.None
+}
+
+pub fn playlist_name(s: State, id: str) -> str {
+    if find_playlist(s, id.clone()) is .Some(p) { return p.name.clone() }
+    ""
+}
+
+pub fn playlist_public(s: State, id: str) -> bool {
+    if find_playlist(s, id.clone()) is .Some(p) { return p.is_public }
+    false
+}
+
+pub fn recent_list(s: State) -> Vec<Video> {
+    if s.recent.len() > 0 { return s.recent.clone() }
+    let out: Vec<Video> = []
+    let n = s.catalog.len()
+    let i = 0u64
+    while i < n {
+        out.push(s.catalog[n - 1 - i].clone())
+        i += 1
+    }
+    out
+}
+
+pub fn home_list(s: State, title: str) -> str { title.clone() }
+
+pub fn search_title(s: State) -> str {
+    if s.search.query.len() > 0 { return "Search · ${s.search.query}" }
+    "Search"
+}
+
+pub fn close_sheet(mut s: State) {
+    s.sheet = ""
+    s.sheet_video = .None
+    s.sheet_playlist = .None
+    s.sheet_error = ""
+    s.sheet_loading = false
+    s.sheet_preview_tracks = []
+}
+
+pub fn extract_param(url: str, key: str) -> str {
+    let needle = "${key}="
+    let start = -1i64
+    for i in 0..url.len() {
+        if i + needle.len() <= url.len() && start < 0 {
+            let same = true
+            for j in 0..needle.len() {
+                if url.byte(i + j) != needle.byte(j) { same = false }
+            }
+            if same { start = i.to_i64() + needle.len().to_i64() }
+        }
+    }
+    if start < 0 { return "" }
+    let out = ""
+    let at = start.to_u64()
+    while at < url.len() {
+        let b = url.byte(at)
+        if b == '&' || b == '#' || b == '?' { break }
+        out.push_byte(b)
+        at += 1
+    }
+    out
+}
+
+pub fn handle_link(mut s: State, url: str, mut cmds: native.Cmds<Msg>) {
+    let low = url.ascii_lower_str()
+    if low.contains("spotify.com") {
+        s.sheet = "import"
+        s.sheet_url = url.clone()
+        s.sheet_error = ""
+        s.sheet_loading = false
+        s.sheet_preview_tracks = []
+        return
+    }
+    let list = extract_param(url, "list")
+    if list.len() > 0 {
+        open_album(mut s, MusicAlbum { playlist_id: list, title: "YouTube Playlist", artist: "YouTube Music", cover_video_id: "" })
+        return
+    }
+    let v = extract_param(url, "v")
+    if v.len() > 0 {
+        if s.find_video(v.clone()) is .Some(video) {
+            s.play_list([video], 0, "Shared track", mut cmds)
+        } else {
+            let video = Video { id: v, title: "Shared track", artist: "YouTube Music" }
+            s.play_list([video], 0, "Shared track", mut cmds)
+        }
+        return
+    }
+    if low.contains("youtu.be/") {
+        let id = "https://youtu.be/"
+        let v = url[id.len()..url.len()]
+        if v.len() > 0 {
+            let video = Video { id: v.clone(), title: "Shared track", artist: "YouTube Music" }
+            s.play_list([video], 0, "Shared track", mut cmds)
+        }
+    }
+}
+
+// ---------- Home / collections ----------
+
+pub fn open_see_all(mut s: State, title: str) {
+    s.coll = CollectionState { open: true, title: title.clone() }
+    if title == "Recently played" {
+        s.coll.kind = "recent"
+        s.coll.subtitle = "Recently played"
+        s.coll.tracks = recent_list(s)
+    } else if title == "Trending tracks" {
+        s.coll.kind = "trending"
+        s.coll.subtitle = "Trending on YouTube"
+        s.coll.tracks = s.catalog.clone()
+    } else if title == "Your top mixes" {
+        s.coll.kind = "mixes"
+        s.coll.subtitle = "Your top mixes"
+    } else {
+        s.coll.kind = "albums"
+        s.coll.title = "Albums & playlists"
+        s.coll.subtitle = "Albums & playlists"
+    }
+}
+
+pub fn open_liked(mut s: State) {
+    s.coll = CollectionState { open: true, kind: "liked", title: "Liked Songs", tracks: s.favorites.clone() }
+    s.coll.subtitle = "${s.favorites.len()} liked songs"
+}
+
+pub fn open_user_playlist(mut s: State, id: str) {
+    if find_playlist(s, id.clone()) is .Some(p) {
+        s.coll = CollectionState { open: true, kind: "user", title: p.name.clone(), tracks: p.tracks.clone() }
+        s.coll.user_playlist = .Some(p.clone())
+        s.coll.cover = p.art()
+        s.coll.subtitle = "${if p.is_public { "Public" } else { "Private" }} playlist · ${p.tracks.len()} songs"
+    }
+}
+
+pub fn open_community(mut s: State, c: CommunityPlaylist) {
+    s.coll = CollectionState { open: true, kind: "community", title: c.name.clone(), subtitle: "Playlist · ${c.owner_name}", cover: c.art(), tracks: c.tracks.clone() }
+    s.coll.community = .Some(c.clone())
+}
+
+pub fn open_album(mut s: State, album: MusicAlbum) {
+    let pid = album.playlist_id.clone()
+    s.coll = CollectionState { open: true, kind: "album", title: album.title.clone(), subtitle: "Playlist · ${album.artist}", cover: album.art(), loading: true }
+    s.coll.album = .Some(album.clone())
+    s.queue_req("playlist", "${API_BASE}/youtube/playlist?id=${percent_encode(pid)}", "GET", "", false, pid)
+}
+
+pub fn play_collection_shuffled(mut s: State, mut cmds: native.Cmds<Msg>) {
+    let list = s.coll.tracks.clone()
+    let n = list.len()
+    if n == 0 { return }
+    let mult = if n % 2 != 0 { 3u64 } else if n % 3 != 0 { 5u64 } else if n % 5 != 0 { 7u64 } else { 11u64 }
+    let off = cmds.time().to_u64() % n
+    let out: Vec<Video> = []
+    let i = 0u64
+    while i < n {
+        let idx = (i * mult + off) % n
+        out.push(list[idx].clone())
+        i += 1
+    }
+    let title = if s.coll.title.len() > 0 { s.coll.title.clone() } else { "Playlist" }
+    s.play_list(out, 0, title, mut cmds)
+}
+
+pub fn toggle_liked_album(mut s: State, album: MusicAlbum, mut cmds: native.Cmds<Msg>) {
+    if s.is_liked_album(album.playlist_id) {
+        let out: Vec<MusicAlbum> = []
+        for a in s.liked_albums { if a.playlist_id != album.playlist_id { out.push(a.clone()) } }
+        s.liked_albums = move out
+        if !s.token.is_empty() { s.queue_req("liked_rem", "${API_BASE}/favorites/playlists/${percent_encode(album.playlist_id)}", "DELETE", "", true, album.playlist_id.clone()) }
+        s.notify("Removed from Your Library")
+    } else {
+        let out: Vec<MusicAlbum> = [album.clone()]
+        for a in s.liked_albums { if a.playlist_id != album.playlist_id { out.push(a.clone()) } }
+        s.liked_albums = move out
+        if !s.token.is_empty() { s.queue_req("liked_add", "${API_BASE}/favorites/playlists", "POST", album_json(album), true, album.playlist_id.clone()) }
+        s.notify("Saved to Your Library")
+    }
+    s.load_library(mut cmds)
+    cmds.haptic(.Light)
+}
+
+pub fn coll_more(mut s: State) {
+    if s.coll.loading || s.coll.next_page_token.len() == 0 { return }
+    if s.coll.album is .Some(album) {
+        let pid = album.playlist_id.clone()
+        let token = s.coll.next_page_token.clone()
+        s.coll.loading = true
+        s.queue_req("playlist_more", "${API_BASE}/youtube/playlist?id=${percent_encode(pid)}&pageToken=${percent_encode(token)}", "GET", "", false, pid)
+    }
+}
+
+// ---------- User playlists ----------
+
+pub fn add_track_to_playlist(mut s: State, pid: str, video: Video, mut cmds: native.Cmds<Msg>) -> bool {
+    let idx = -1i64
+    let dup = false
+    for i in 0..s.playlists.len() {
+        if s.playlists[i].id == pid {
+            for t in s.playlists[i].tracks { if t.id == video.id { dup = true } }
+            if !dup { s.playlists[i].tracks.push(video.clone()) }
+            idx = i.to_i64()
+        }
+    }
+    if idx < 0 || dup { return false }
+    s.load_library(mut cmds)
+    if s.coll.open && s.coll.kind == "user" {
+        if s.coll.user_playlist is .Some(p) {
+            if p.id == pid {
+                let updated = s.playlists[idx.to_u64()].clone()
+                s.coll.tracks = updated.tracks.clone()
+                s.coll.subtitle = "${if updated.is_public { "Public" } else { "Private" }} playlist · ${updated.tracks.len()} songs"
+                s.coll.user_playlist = .Some(updated)
+            }
+        }
+    }
+    if s.token.len() > 0 && !pid.starts_with("local-") {
+        s.queue_req("add_track", "${API_BASE}/playlists/${percent_encode(pid)}/tracks", "POST", video_json(video), true, pid)
+    }
+    true
+}
+
+pub fn remove_from_playlist(mut s: State, pid: str, video_id: str, mut cmds: native.Cmds<Msg>) {
+    let removed_title = ""
+    let removed_from = playlist_name(s, pid.clone())
+    let idx = -1i64
+    for i in 0..s.playlists.len() {
+        if s.playlists[i].id == pid {
+            let keep: Vec<Video> = []
+            for t in s.playlists[i].tracks {
+                if t.id != video_id { keep.push(t.clone()) } else { removed_title = t.title.clone() }
+            }
+            s.playlists[i].tracks = move keep
+            idx = i.to_i64()
+        }
+    }
+    s.load_library(mut cmds)
+    if idx >= 0 && s.coll.open && s.coll.kind == "user" && s.coll.user_playlist is .Some(cp) {
+        if cp.id == pid {
+            let updated = s.playlists[idx.to_u64()].clone()
+            s.coll.tracks = updated.tracks.clone()
+            s.coll.subtitle = "${if updated.is_public { "Public" } else { "Private" }} playlist · ${updated.tracks.len()} songs"
+            s.coll.user_playlist = .Some(updated)
+        }
+    }
+    if s.token.len() > 0 && !pid.starts_with("local-") {
+        s.queue_req("remove_track", "${API_BASE}/playlists/${percent_encode(pid)}/tracks/${percent_encode(video_id)}", "DELETE", "", true, pid)
+    }
+    if s.sheet == "remove_songs" {
+        if find_playlist(s, pid.clone()) is .Some(updated_p) { s.sheet_playlist = .Some(updated_p) }
+        if removed_title.len() > 0 {
+            s.notify("Removed \"${removed_title}\" from \"${removed_from}\"")
+        } else {
+            s.notify("Removed from playlist")
+        }
+    } else {
+        s.notify("Removed from playlist")
+        close_sheet(mut s)
+    }
+}
+
+pub fn toggle_playlist_track(mut s: State, pid: str, video: Video, mut cmds: native.Cmds<Msg>) {
+    let name = playlist_name(s, pid.clone())
+    if name.len() == 0 { return }
+    let has = false
+    for p in s.playlists {
+        if p.id == pid {
+            for t in p.tracks { if t.id == video.id { has = true } }
+        }
+    }
+    if has {
+        let idx = -1i64
+        for i in 0..s.playlists.len() {
+            if s.playlists[i].id == pid {
+                let keep: Vec<Video> = []
+                for t in s.playlists[i].tracks { if t.id != video.id { keep.push(t.clone()) } }
+                s.playlists[i].tracks = move keep
+                idx = i.to_i64()
+            }
+        }
+        s.load_library(mut cmds)
+        if idx >= 0 && s.coll.open && s.coll.kind == "user" && s.coll.user_playlist is .Some(cp) && cp.id == pid {
+            let updated = s.playlists[idx.to_u64()].clone()
+            s.coll.tracks = updated.tracks.clone()
+            s.coll.subtitle = "${if updated.is_public { "Public" } else { "Private" }} playlist · ${updated.tracks.len()} songs"
+            s.coll.user_playlist = .Some(updated)
+        }
+        if s.token.len() > 0 && !pid.starts_with("local-") {
+            s.queue_req("remove_track", "${API_BASE}/playlists/${percent_encode(pid)}/tracks/${percent_encode(video.id)}", "DELETE", "", true, pid)
+        }
+        s.notify("Removed from \"$name\"")
+    } else {
+        let added = add_track_to_playlist(mut s, pid.clone(), video.clone(), mut cmds)
+        if added {
+            s.notify("Added \"${video.title}\" to \"$name\"")
+            cmds.haptic(.Success)
+        }
+    }
+}
+
+pub fn create_playlist(mut s: State, mut cmds: native.Cmds<Msg>) {
+    let name = s.sheet_name.trim().clone()
+    if name.len() == 0 {
+        s.sheet_error = "Playlist name cannot be empty."
+        return
+    }
+    if name.len() > 80 {
+        s.sheet_error = "Playlist name must be 80 characters or fewer."
+        return
+    }
+    let vid = "local-${cmds.time()}"
+    let pl = UserPlaylist { id: vid.clone(), name: name.clone(), is_public: s.sheet_public, created_at: "", tracks: [] }
+    let first: Vec<UserPlaylist> = [pl.clone()]
+    let old = std.mem.take(mut s.playlists)
+    for p in move old { first.push(p) }
+    s.playlists = move first
+    if s.sheet_video is .Some(video) {
+        let _ = add_track_to_playlist(mut s, vid.clone(), video, mut cmds)
+    }
+    if s.token.len() > 0 {
+        let tracks_json = if s.sheet_video is .Some(video) { "[${video_json(video)}]" } else { "[]" }
+        let body = "{\"name\":${native.quoted(name)},\"isPublic\":${s.sheet_public},\"tracks\":$tracks_json}"
+        s.queue_req("create_playlist", "${API_BASE}/playlists", "POST", body, true, vid.clone())
+    }
+    s.load_library(mut cmds)
+    s.sheet = ""
+    s.sheet_video = .None
+    s.sheet_error = ""
+    s.notify("Created \"$name\"")
+    cmds.haptic(.Success)
+}
+
+pub fn save_playlist_settings(mut s: State, mut cmds: native.Cmds<Msg>) {
+    if s.sheet_playlist is .Some(p) {
+        let pid = p.id.clone()
+        let name = s.sheet_name.trim().clone()
+        if name.len() == 0 {
+            s.sheet_error = "Playlist name cannot be empty."
+            return
+        }
+        let pub = s.sheet_public
+        let idx = -1i64
+        for i in 0..s.playlists.len() {
+            if s.playlists[i].id == pid {
+                s.playlists[i].name = name.clone()
+                s.playlists[i].is_public = pub
+                idx = i.to_i64()
+            }
+        }
+        if idx >= 0 && s.coll.open && s.coll.kind == "user" && s.coll.user_playlist is .Some(cp) && cp.id == pid {
+            let updated = s.playlists[idx.to_u64()].clone()
+            s.coll.title = updated.name.clone()
+            s.coll.subtitle = "${if updated.is_public { "Public" } else { "Private" }} playlist · ${updated.tracks.len()} songs"
+            s.coll.user_playlist = .Some(updated)
+        }
+        s.load_library(mut cmds)
+        if s.token.len() > 0 && !pid.starts_with("local-") {
+            let body = "{\"name\":${native.quoted(name)},\"isPublic\":$pub}"
+            s.queue_req("update_playlist", "${API_BASE}/playlists/${percent_encode(pid)}", "PATCH", body, true, pid)
+        }
+        s.sheet = ""
+        s.sheet_playlist = .None
+        s.notify("Playlist updated")
+        cmds.haptic(.Success)
+    }
+}
+
+pub fn rename_playlist(mut s: State, mut cmds: native.Cmds<Msg>) {
+    if s.sheet_playlist is .Some(p) {
+        let pid = p.id.clone()
+        let name = s.sheet_name.trim().clone()
+        if name.len() == 0 {
+            s.sheet_error = "Playlist name cannot be empty."
+            return
+        }
+        if name.len() > 80 {
+            s.sheet_error = "Playlist name must be 80 characters or fewer."
+            return
+        }
+        let pub = p.is_public
+        let idx = -1i64
+        for i in 0..s.playlists.len() {
+            if s.playlists[i].id == pid {
+                s.playlists[i].name = name.clone()
+                idx = i.to_i64()
+            }
+        }
+        if idx >= 0 && s.coll.open && s.coll.kind == "user" && s.coll.user_playlist is .Some(cp) && cp.id == pid {
+            let updated = s.playlists[idx.to_u64()].clone()
+            s.coll.title = updated.name.clone()
+            s.coll.subtitle = "${if updated.is_public { "Public" } else { "Private" }} playlist · ${updated.tracks.len()} songs"
+            s.coll.user_playlist = .Some(updated)
+        }
+        s.load_library(mut cmds)
+        if s.token.len() > 0 && !pid.starts_with("local-") {
+            let body = "{\"name\":${native.quoted(name)},\"isPublic\":$pub}"
+            s.queue_req("update_playlist", "${API_BASE}/playlists/${percent_encode(pid)}", "PATCH", body, true, pid)
+        }
+        close_sheet(mut s)
+        cmds.haptic(.Success)
+    }
+}
+
+pub fn toggle_playlist_public(mut s: State, pid: str, mut cmds: native.Cmds<Msg>) {
+    let idx = -1i64
+    let name = ""
+    let next_public = false
+    for i in 0..s.playlists.len() {
+        if s.playlists[i].id == pid {
+            name = s.playlists[i].name.clone()
+            next_public = !s.playlists[i].is_public
+            s.playlists[i].is_public = next_public
+            idx = i.to_i64()
+        }
+    }
+    if idx < 0 { return }
+    if s.coll.open && s.coll.kind == "user" && s.coll.user_playlist is .Some(cp) && cp.id == pid {
+        let updated = s.playlists[idx.to_u64()].clone()
+        s.coll.subtitle = "${if updated.is_public { "Public" } else { "Private" }} playlist · ${updated.tracks.len()} songs"
+        s.coll.user_playlist = .Some(updated)
+    }
+    s.load_library(mut cmds)
+    if s.token.len() > 0 && !pid.starts_with("local-") {
+        let body = "{\"name\":${native.quoted(name)},\"isPublic\":$next_public}"
+        s.queue_req("update_playlist", "${API_BASE}/playlists/${percent_encode(pid)}", "PATCH", body, true, pid)
+    }
+    close_sheet(mut s)
+    s.notify("\"$name\" is now ${if next_public { "public" } else { "private" }}.")
+}
+
+pub fn delete_playlist(mut s: State, pid: str, mut cmds: native.Cmds<Msg>) {
+    let name = playlist_name(s, pid.clone())
+    s.remove_playlist(pid.clone())
+    s.load_library(mut cmds)
+    if s.sheet_playlist is .Some(p) { if p.id == pid { s.sheet = ""; s.sheet_playlist = .None } }
+    if s.coll.open && s.coll.kind == "user" {
+        if s.coll.user_playlist is .Some(p) { if p.id == pid { s.coll.open = false } }
+    }
+    if s.token.len() > 0 && !pid.starts_with("local-") {
+        s.queue_req("delete_playlist", "${API_BASE}/playlists/${percent_encode(pid)}", "DELETE", "", true, pid)
+    }
+    if name.len() > 0 { s.notify("Deleted \"$name\".") } else { s.notify("Playlist deleted") }
+}
+
+// ---------- Spotify import ----------
+
+fn parse_import_body(body: str) -> ImportResponse {
+    let text = body.trim().clone()
+    if !text.contains("\"type\"") {
+        return std.json.decode<ImportResponse>(text) catch { _ => ImportResponse {} }
+    }
+    let lines = text.split("\n")
+    let done = ""
+    let errtext = ""
+    for line in lines {
+        if line.contains("\"type\":\"done\"") || line.contains("\"type\": \"done\"") { done = line.trim().clone() }
+        if line.contains("\"type\":\"error\"") || line.contains("\"type\": \"error\"") { errtext = line.trim().clone() }
+    }
+    if done.len() > 0 {
+        let ev = std.json.decode<ImportEvent>(done.clone()) catch { _ => ImportEvent {} }
+        return ImportResponse { name: ev.name.clone(), tracks: ev.tracks.clone(), total: ev.tracks.len() }
+    }
+    if errtext.len() > 0 {
+        let ev = std.json.decode<ImportEvent>(errtext.clone()) catch { _ => ImportEvent {} }
+        return ImportResponse { error: ev.error.clone() }
+    }
+    ImportResponse {}
+}
+
+pub fn spotify_preview(mut s: State, mut cmds: native.Cmds<Msg>) {
+    let url = s.sheet_url.trim().clone()
+    if !url.ascii_lower_str().contains("spotify.com") {
+        s.sheet_error = "Paste a public Spotify playlist, album, or artist link."
+        return
+    }
+    s.sheet_loading = true
+    s.sheet_error = ""
+    s.sheet_preview_tracks = []
+    let body = "{\"url\":${native.quoted(url)}}"
+    s.queue_req("spotify_preview", "${API_BASE}/youtube/spotify-preview", "POST", body, false, url)
+    let _ = cmds
+}
+
+pub fn spotify_import(mut s: State, mut cmds: native.Cmds<Msg>) {
+    let url = s.sheet_url.trim().clone()
+    if url.len() == 0 { return }
+    s.sheet_loading = true
+    s.sheet_error = ""
+    let body = "{\"url\":${native.quoted(url)}}"
+    s.queue_req("spotify_import", "${API_BASE}/youtube/import-spotify", "POST", body, false, url)
+    let _ = cmds
+}
+
+// ---------- Search ----------
+
+pub fn push_recent_query(mut s: State, q: str) {
+    let out: Vec<str> = [q.clone()]
+    for item in s.search.recent {
+        if item.ascii_lower_str() != q.ascii_lower_str() && out.len() < 15 { out.push(item.clone()) }
+    }
+    s.search.recent = move out
+}
+
+pub fn search_submit(mut s: State, mut cmds: native.Cmds<Msg>) {
+    let q = s.search.input.trim().clone()
+    if q.len() == 0 { return }
+    s.search.input = q.clone()
+    s.search.query = q.clone()
+    s.search.searched = true
+    s.search.error = ""
+    push_recent_query(mut s, q.clone())
+    s.save_recent(mut cmds)
+    search_run(mut s)
+}
+
+pub fn search_run(mut s: State) {
+    let q = s.search.query.trim().clone()
+    if q.len() == 0 { return }
+    s.search.searched = true
+    s.search.loading = true
+    s.search.error = ""
+    s.queue_req("search", "${API_BASE}/youtube/search?q=${percent_encode(q)}", "GET", "", false, q)
+}
+
+pub fn fallback_search(mut s: State, q: str) {
+    let low = q.ascii_lower_str()
+    let all = demo_videos()
+    let hits: Vec<Video> = []
+    for v in all {
+        if low.len() == 0 || v.title.ascii_lower_str().contains(low) || v.artist.ascii_lower_str().contains(low) {
+            hits.push(v.clone())
+        }
+    }
+    if hits.len() == 0 {
+        let out: Vec<Video> = []
+        for v in all { out.push(v.clone()) }
+        s.search.results = move out
+    } else {
+        s.search.results = move hits
+    }
+    s.search.albums = demo_albums()
+    s.search.community = fallback_community()
+    s.search.loading = false
+    s.search.error = ""
+}
+
+pub fn fallback_community() -> Vec<CommunityPlaylist> {
+    [
+        CommunityPlaylist { id: "demo-1", name: "Top Hits Mix", owner_name: "Youtify", cover_video_id: "JGwWNGJdvx8", track_count: 12, tracks: demo_videos() }
+        CommunityPlaylist { id: "demo-2", name: "Late Night Songs", owner_name: "Music Lover", cover_video_id: "YQHsXMglC9A", track_count: 8, tracks: recent_demo() }
+    ]
+}
+
+pub fn recent_demo() -> Vec<Video> {
+    let out: Vec<Video> = []
+    let all = demo_videos()
+    let n = all.len()
+    let i = 0u64
+    while i < n {
+        out.push(all[n - 1 - i].clone())
+        i += 1
+    }
+    out
+}
+
+// ---------- Player ----------
+
+pub fn apply_resolved(mut s: State, id: str, ok: bool, body: str, mut cmds: native.Cmds<Msg>) {
+    let cur = s.player.current()
+    let matches = if cur is .Some(video) { video.id == id } else { false }
+    if !matches { return }
+    if !ok {
+        s.player.error = "Could not find an audio stream for this song."
+        s.player.loading = false
+        s.notify("Couldn't play this song")
+        return
+    }
+    let info = std.json.decode<AudioSourceInfo>(body) catch {
+        _ => {
+            s.player.error = "Audio stream response was invalid."
+            s.player.loading = false
+            return
+        }
+    }
+    if info.url.len() == 0 {
+        s.player.error = "No audio stream found for this song."
+        s.player.loading = false
+        s.notify("Couldn't play this song")
+        return
+    }
+    s.player.audio_url = info.url.clone()
+    s.player.source = info.source.clone()
+    if info.duration > 0.0 && s.player.duration <= 0.0 { s.player.duration = info.duration }
+    s.player.error = ""
+    s.player.loading = true
+    s.player.ended_seen = false
+    let dur = s.player.duration
+    let auto = s.player.playing
+    let args = "[${native.quoted(info.url)},$auto,$dur]"
+    cmds.call("audio", "load", args)
+}
+
+pub fn apply_audio_tick(mut s: State, body: str, mut cmds: native.Cmds<Msg>) {
+    if s.player.queue.len() == 0 || body.len() == 0 { return }
+    if s.player.audio_url.len() == 0 { return }
+    let st = std.json.decode<AudioState>(body) catch { _ => return }
+    if st.duration > 0.0 { s.player.duration = st.duration }
+    if st.loading {
+        s.player.loading = true
+    } else {
+        s.player.loading = false
+        s.player.position = st.position
+        s.player.playing = st.playing
+        if st.position < s.player.duration - 1.0 { s.player.ended_seen = false }
+    }
+    if st.error.len() > 0 && s.player.error.len() == 0 {
+        s.player.error = st.error.clone()
+        s.player.loading = false
+        s.player.playing = false
+        s.notify("Playback stopped: ${st.error}")
+    }
+    if st.ended && !s.player.ended_seen {
+        s.player.ended_seen = true
+        s.next_track(true, mut cmds)
+    }
+}
+
+// ---------- Auth ----------
+
+pub fn valid_email(email: str) -> bool {
+    if email.len() < 5 { return false }
+    if !email.contains("@") { return false }
+    if !email.contains(".") { return false }
+    true
+}
+
+pub fn auth_send_otp(mut s: State, purpose: str, mut cmds: native.Cmds<Msg>) {
+    let email = s.auth.email.trim().clone()
+    if !valid_email(email) {
+        s.auth.error = "Enter a valid email address."
+        return
+    }
+    s.auth.loading = true
+    s.auth.error = ""
+    s.auth.purpose = purpose.clone()
+    s.auth.pending_email = email.clone()
+    let body = "{\"email\":${native.quoted(email)},\"purpose\":${native.quoted(purpose)}}"
+    s.queue_req("request_otp", "${API_BASE}/auth/request-otp", "POST", body, false, purpose)
+    let _ = cmds
+}
+
+pub fn auth_submit(mut s: State, mut cmds: native.Cmds<Msg>) {
+    if s.auth.loading { return }
+    let mode = s.auth.mode.clone()
+    if mode == "signup" {
+        auth_send_otp(mut s, "signup", mut cmds)
+    } else if mode == "forgot" {
+        auth_send_otp(mut s, "reset", mut cmds)
+    } else if mode == "otp" {
+        let code = s.auth.code.trim().clone()
+        if code.len() != 6 {
+            s.auth.error = "Enter the 6-digit verification code."
+            return
+        }
+        s.auth.loading = true
+        s.auth.error = ""
+        let body = "{\"email\":${native.quoted(s.auth.pending_email)},\"code\":${native.quoted(code)},\"purpose\":${native.quoted(s.auth.purpose)}}"
+        s.queue_req("verify_otp", "${API_BASE}/auth/verify-otp", "POST", body, false, s.auth.purpose.clone())
+    } else if mode == "signup_details" {
+        let name = s.auth.name.trim().clone()
+        let pass = s.auth.password.clone()
+        if name.len() < 2 || name.len() > 60 {
+            s.auth.error = "Display name must be 2 to 60 characters."
+            return
+        }
+        if name.contains(" ") {
+            s.auth.error = "Display name can only use a-z, A-Z, . and - (no spaces)."
+            return
+        }
+        if pass.len() < 8 {
+            s.auth.error = "Password must be at least 8 characters."
+            return
+        }
+        if s.auth.verification_token.len() == 0 {
+            s.auth.error = "Verification expired. Please request a new code."
+            s.auth.mode = "signup"
+            return
+        }
+        s.auth.loading = true
+        s.auth.error = ""
+        let body = "{\"email\":${native.quoted(s.auth.pending_email)},\"password\":${native.quoted(pass)},\"name\":${native.quoted(name)},\"verificationToken\":${native.quoted(s.auth.verification_token)}}"
+        s.queue_req("register", "${API_BASE}/auth/register", "POST", body, false, "")
+    } else if mode == "login" {
+        let email = s.auth.email.trim().clone()
+        let pass = s.auth.password.clone()
+        if !valid_email(email) {
+            s.auth.error = "Enter a valid email address."
+            return
+        }
+        if pass.len() == 0 {
+            s.auth.error = "Enter your password."
+            return
+        }
+        s.auth.loading = true
+        s.auth.error = ""
+        let body = "{\"email\":${native.quoted(email)},\"password\":${native.quoted(pass)}}"
+        s.queue_req("login", "${API_BASE}/auth/login", "POST", body, false, "")
+    } else if mode == "reset_password" {
+        let pass = s.auth.password.clone()
+        if pass.len() < 8 {
+            s.auth.error = "Password must be at least 8 characters."
+            return
+        }
+        s.auth.loading = true
+        s.auth.error = ""
+        let body = "{\"email\":${native.quoted(s.auth.pending_email)},\"password\":${native.quoted(pass)},\"verificationToken\":${native.quoted(s.auth.verification_token)}}"
+        s.queue_req("reset_password", "${API_BASE}/auth/reset-password", "POST", body, false, "")
+    }
+}
+
+pub fn auth_success(mut s: State, token_in: str, user: AuthUser, mut cmds: native.Cmds<Msg>) {
+    s.token = token_in.clone()
+    s.user = .Some(user.clone())
+    s.auth.show = false
+    s.auth.loading = false
+    s.auth.error = ""
+    s.auth.password = ""
+    s.auth.code = ""
+    s.auth.mode = "landing"
+    s.notify("Welcome, ${user.name}")
+    cmds.save("youtify_auth_token", token_in)
+    fetch_account(mut s)
+}
+
+pub fn fetch_account(mut s: State) {
+    if s.token.is_empty() { return }
+    if !has_req(s, "me") { s.queue_req("me", "${API_BASE}/auth/me", "GET", "", true, "") }
+    if !has_req(s, "favorites") { s.queue_req("favorites", "${API_BASE}/favorites", "GET", "", true, "") }
+    if !has_req(s, "liked_playlists") { s.queue_req("liked_playlists", "${API_BASE}/favorites/playlists", "GET", "", true, "") }
+    if !has_req(s, "playlists") { s.queue_req("playlists", "${API_BASE}/playlists", "GET", "", true, "") }
+    if !has_req(s, "friends") { s.queue_req("friends", "${API_BASE}/friends", "GET", "", true, "") }
+}
+
+pub fn logout(mut s: State, mut cmds: native.Cmds<Msg>) {
+    s.token = ""
+    s.user = .None
+    s.auth.show = false
+    s.friends = FriendsUi {}
+    s.friends.show = false
+    s.playlists = []
+    s.liked_albums = []
+    s.settings.show_profile = false
+    s.settings.show_settings = false
+    cmds.save("youtify_auth_token", "")
+    s.load_library(mut cmds)
+    s.notify("Logged out")
+}
+
+// ---------- Settings / profile ----------
+
+pub fn save_profile(mut s: State, mut cmds: native.Cmds<Msg>) {
+    if s.token.is_empty() {
+        s.notify("Sign in to edit your profile")
+        return
+    }
+    let name = s.settings.edit_name.trim().clone()
+    let avatar = s.settings.edit_avatar.trim().clone()
+    if name.len() < 2 || name.len() > 60 {
+        s.notify("Display name must be 2 to 60 characters.")
+        return
+    }
+    if name.contains(" ") {
+        s.notify("Display name can only use a-z, A-Z, . and - (no spaces).")
+        return
+    }
+    let body = "{\"name\":${native.quoted(name)},\"avatarUrl\":${native.quoted(avatar)}}"
+    s.queue_req("profile_update", "${API_BASE}/auth/me", "PATCH", body, true, "")
+    let _ = cmds
+}
+
+pub fn send_feedback(mut s: State, mut cmds: native.Cmds<Msg>) {
+    let email = s.settings.feedback_email.trim().clone()
+    let msg = s.settings.feedback_message.trim().clone()
+    if !valid_email(email) {
+        s.notify("Please enter a valid email address.")
+        return
+    }
+    if msg.len() < 3 {
+        s.notify("Feedback message must be at least 3 characters.")
+        return
+    }
+    let body = "{\"email\":${native.quoted(email)},\"message\":${native.quoted(msg)}}"
+    s.queue_req("feedback", "${API_BASE}/feedback", "POST", body, false, "")
+    let _ = cmds
+}
+
+// ---------- Friends ----------
+
+pub fn friends_fetch(mut s: State) {
+    if s.token.is_empty() {
+        s.friends.error = "Log in to find friends and share music."
+        s.friends.loading = false
+        return
+    }
+    if has_req(s, "friends") { return }
+    s.friends.loading = true
+    s.friends.error = ""
+    s.queue_req("friends", "${API_BASE}/friends", "GET", "", true, "")
+}
+
+pub fn friend_search(mut s: State) {
+    let q = s.friends.query.trim().clone()
+    if q.len() == 0 { s.friends.results = []; return }
+    if s.token.is_empty() {
+        s.friends.error = "Log in to find friends."
+        return
+    }
+    s.friends.searching = true
+    s.friends.error = ""
+    s.queue_req("friend_search", "${API_BASE}/friends/search?q=${percent_encode(q)}", "GET", "", true, q)
+}
+
+pub fn friend_action(mut s: State, action: str, id: str, mut cmds: native.Cmds<Msg>) {
+    if s.token.is_empty() {
+        s.notify("Log in to manage friends")
+        return
+    }
+    let _ = cmds
+    if action == "request" {
+        let body = "{\"userId\":${native.quoted(id)}}"
+        s.queue_req("friend_request", "${API_BASE}/friends/request", "POST", body, true, id)
+    } else if action == "accept" {
+        s.queue_req("friend_accept", "${API_BASE}/friends/requests/${percent_encode(id)}/accept", "POST", "{}", true, id)
+    } else {
+        s.queue_req("friend_remove", "${API_BASE}/friends/${percent_encode(id)}", "DELETE", "", true, id)
+    }
+}
+
+// ---------- Room ----------
+
+pub fn room_create(mut s: State, mut cmds: native.Cmds<Msg>) {
+    if s.token.is_empty() {
+        s.room.error = "Sign in to start a Listening Room."
+        s.notify("Sign in to start a room")
+        return
+    }
+    s.room.loading = true
+    s.room.error = ""
+    let title = s.room.title_input.trim().clone()
+    let pending = s.room.tracks.clone()
+    let cur = s.player.current()
+    let has_track = pending.len() > 0 || cur is .Some(_)
+    let is_shared = !has_track
+    let tracks_json = if pending.len() > 0 {
+        let out = "["
+        let n = if pending.len() > 100 { 100u64 } else { pending.len() }
+        let i = 0u64
+        while i < n {
+            if i > 0 { out.push(",") }
+            out.push(video_json(pending[i].clone()))
+            i += 1
+        }
+        out.push("]")
+        out
+    } else if cur is .Some(v) { "[${video_json(v)}]" } else { "[]" }
+    let title_json = if title.len() > 0 { native.quoted(title) } else { native.quoted(if is_shared { "${auth_name(s)}'s Shared Room" } else { "Listening Room" }) }
+    let owner_name = auth_name(s)
+    let owner_avatar = if s.user is .Some(u) { u.avatar() } else { "" }
+    let body = "{\"title\":$title_json,\"isShared\":$is_shared,\"tracks\":$tracks_json,\"initialIndex\":0,\"positionMs\":0,\"ownerName\":${native.quoted(owner_name)},\"ownerAvatarUrl\":${native.quoted(owner_avatar)}}"
+    s.queue_req("room_create", "${API_BASE}/rooms", "POST", body, true, "")
+    let _ = cmds
+}
+
+pub fn auth_name(s: State) -> str {
+    if s.user is .Some(u) { return u.name.clone() }
+    "Listener"
+}
+
+pub fn room_join(mut s: State, mut cmds: native.Cmds<Msg>) {
+    let code = ascii_upper(s.room.code_input.trim().clone())
+    if code.len() < 4 {
+        s.room.error = "Enter a room code."
+        return
+    }
+    s.room.loading = true
+    s.room.error = ""
+    let client = if s.room.member_id.len() > 0 { s.room.member_id.clone() } else { "guest-${cmds.time()}" }
+    let name = auth_name(s)
+    let avatar = if s.user is .Some(u) { u.avatar() } else { "" }
+    let body = "{\"clientId\":${native.quoted(client)},\"name\":${native.quoted(name)},\"avatarUrl\":${native.quoted(avatar)}}"
+    s.queue_req("room_join", "${API_BASE}/rooms/${percent_encode(code)}/join", "POST", body, s.token.len() > 0, code)
+}
+
+pub fn room_leave(mut s: State, mut cmds: native.Cmds<Msg>) {
+    if s.room.room is .Some(room) {
+        let owner = if s.user is .Some(u) { u.id == room.owner_id } else { false }
+        if owner {
+            s.queue_req("room_leave", "${API_BASE}/rooms/${percent_encode(room.code)}", "DELETE", "", true, room.code.clone())
+        } else {
+            let body = "{\"memberId\":${native.quoted(s.room.member_id)}}"
+            s.queue_req("room_leave", "${API_BASE}/rooms/${percent_encode(room.code)}/leave", "POST", body, false, room.code.clone())
+        }
+    }
+    s.room.room = .None
+    s.room.member_id = ""
+    s.room.show = false
+    s.room.sheet = false
+    s.room.loading = false
+    s.notify("Left the room")
+    let _ = cmds
+}
+
+pub fn room_poll(mut s: State) {
+    if s.room.room is .Some(room) {
+        if room.code.len() == 0 || has_req(s, "room_get") { return }
+        s.queue_req("room_get", "${API_BASE}/rooms/${percent_encode(room.code)}?memberId=${percent_encode(s.room.member_id)}", "GET", "", false, room.code.clone())
+    }
+}
+
+pub fn room_command(mut s: State, cmd: str, mut cmds: native.Cmds<Msg>) {
+    if s.token.is_empty() {
+        s.notify("Sign in to control the room")
+        return
+    }
+    if s.room.room is .Some(room) {
+        let body = ""
+        if cmd == "toggle" {
+            body = "{\"memberId\":${native.quoted(s.room.member_id)},\"isPlaying\":${!room.is_playing}}"
+        } else if cmd == "next" {
+            if room.queue.len() == 0 { return }
+            let next_idx = if room.current_index + 1 < room.queue.len() { room.current_index + 1 } else { 0 }
+            body = "{\"memberId\":${native.quoted(s.room.member_id)},\"currentIndex\":$next_idx,\"isPlaying\":true,\"positionMs\":0,\"forceSeek\":true}"
+        } else if cmd == "prev" {
+            if room.queue.len() == 0 { return }
+            let prev_idx = if room.current_index > 0 { room.current_index - 1 } else { 0 }
+            body = "{\"memberId\":${native.quoted(s.room.member_id)},\"currentIndex\":$prev_idx,\"isPlaying\":true,\"positionMs\":0,\"forceSeek\":true}"
+        }
+        if body.len() > 0 {
+            s.queue_req("room_state", "${API_BASE}/rooms/${percent_encode(room.code)}/state", "POST", body, true, room.code.clone())
+        }
+    }
+    let _ = cmds
+}
+
+pub fn room_seek(mut s: State, frac: f32, mut cmds: native.Cmds<Msg>) {
+    if s.token.is_empty() { s.notify("Sign in to control the room"); return }
+    if s.room.room is .Some(room) {
+        if room.queue.len() == 0 { return }
+        let f = if frac < 0.0 { 0.0 } else if frac > 1.0 { 1.0 } else { frac }
+        let dur = parse_duration(room.queue[room.current_index].duration)
+        let ms = (dur * f * 1000.0).to_u64()
+        let body = "{\"memberId\":${native.quoted(s.room.member_id)},\"positionMs\":$ms,\"forceSeek\":true}"
+        s.queue_req("room_state", "${API_BASE}/rooms/${percent_encode(room.code)}/state", "POST", body, true, room.code.clone())
+    }
+    let _ = cmds
+}
+
+pub fn room_add_current(mut s: State, mut cmds: native.Cmds<Msg>) {
+    if s.token.is_empty() { s.notify("Sign in to add songs"); return }
+    let cur = s.player.current()
+    if cur is .Some(video) {
+        if s.room.room is .Some(room) {
+            let body = "{\"memberId\":${native.quoted(s.room.member_id)},\"track\":${video_json(video)}}"
+            s.queue_req("room_queue_add", "${API_BASE}/rooms/${percent_encode(room.code)}/queue/add", "POST", body, true, room.code.clone())
+            s.notify("Added \"${video.title}\" to the room")
+        }
+    } else {
+        s.notify("Play a song first")
+    }
+    let _ = cmds
+}
+
+pub fn room_remove(mut s: State, index: u64, mut cmds: native.Cmds<Msg>) {
+    if s.token.is_empty() { s.notify("Sign in to change the queue"); return }
+    if s.room.room is .Some(room) {
+        let body = "{\"memberId\":${native.quoted(s.room.member_id)},\"index\":$index}"
+        s.queue_req("room_queue_remove", "${API_BASE}/rooms/${percent_encode(room.code)}/queue/remove", "POST", body, true, room.code.clone())
+    }
+    let _ = cmds
+}
+
+pub fn room_play_index(mut s: State, index: u64, mut cmds: native.Cmds<Msg>) {
+    if s.token.is_empty() { s.notify("Sign in to control the room"); return }
+    if s.room.room is .Some(room) {
+        let body = "{\"memberId\":${native.quoted(s.room.member_id)},\"currentIndex\":$index,\"isPlaying\":true,\"positionMs\":0,\"forceSeek\":true}"
+        s.queue_req("room_state", "${API_BASE}/rooms/${percent_encode(room.code)}/state", "POST", body, true, room.code.clone())
+    }
+    let _ = cmds
+}
+
+pub fn room_set_shared(mut s: State, shared: bool, mut cmds: native.Cmds<Msg>) {
+    if s.token.is_empty() { s.notify("Sign in to control the room"); return }
+    if s.room.room is .Some(room) {
+        let body = "{\"isShared\":$shared}"
+        s.queue_req("room_settings", "${API_BASE}/rooms/${percent_encode(room.code)}/settings", "POST", body, true, room.code.clone())
+    }
+    let _ = cmds
+}
+
+pub fn room_invite_friend(mut s: State, friend_id: str, mut cmds: native.Cmds<Msg>) {
+    if s.token.is_empty() { s.room.invite_error = "Log in to invite friends."; return }
+    if s.room.room is .Some(room) {
+        let body = "{\"friendId\":${native.quoted(friend_id)}}"
+        s.queue_req("room_invite", "${API_BASE}/rooms/${percent_encode(room.code)}/invite", "POST", body, true, friend_id.clone())
+    }
+    let _ = cmds
+}
+
+pub fn room_add_search(mut s: State) {
+    let q = s.room.add_query.trim().clone()
+    if q.len() == 0 { return }
+    s.room.add_loading = true
+    s.room.add_error = ""
+    s.queue_req("room_search", "${API_BASE}/youtube/search?q=${percent_encode(q)}", "GET", "", false, q)
+}
+
+pub fn room_add_track(mut s: State, video: Video, mut cmds: native.Cmds<Msg>) {
+    if s.token.is_empty() { s.notify("Sign in to add songs"); return }
+    if s.room.room is .Some(room) {
+        let body = "{\"memberId\":${native.quoted(s.room.member_id)},\"track\":${video_json(video)}}"
+        s.queue_req("room_queue_add", "${API_BASE}/rooms/${percent_encode(room.code)}/queue/add", "POST", body, true, room.code.clone())
+        s.room.add_sheet = false
+        s.room.add_results = []
+        s.room.add_query = ""
+    }
+    let _ = cmds
+}
+
+pub fn room_clear_queue(mut s: State, mut cmds: native.Cmds<Msg>) {
+    if s.room.room is .Some(room) {
+        if room.queue.len() <= 1 { return }
+        let keep_n = room.current_index + 1
+        let out: Vec<Video> = []
+        for i in 0..room.queue.len() {
+            if i < keep_n { out.push(room.queue[i].clone()) }
+        }
+        let updated = room.clone()
+        updated.queue = move out
+        s.room.room = .Some(updated)
+        s.notify("Queue cleared")
+    }
+    let _ = cmds
+}
+
+pub fn room_sync_player(mut s: State, mut cmds: native.Cmds<Msg>) {
+    if s.room.room is .Some(room) {
+        if room.queue.len() == 0 { return }
+        let idx = if room.current_index < room.queue.len() { room.current_index } else { 0 }
+        let want = room.queue[idx].clone()
+        let cur = s.player.current()
+        let same = if cur is .Some(v) { v.id == want.id } else { false }
+        if !same {
+            s.player.queue = room.queue.clone()
+            s.player.queue_title = room.title.clone()
+            s.player.index = idx
+            s.start_current(mut cmds)
+        }
+        if room.is_playing && !s.player.playing { s.toggle_play(mut cmds) }
+        else if !room.is_playing && s.player.playing { s.toggle_play(mut cmds) }
+    }
+}
+
+// ---------- Storage ----------
+
+pub fn handle_storage(mut s: State, key: str, ok: bool, body: str, mut cmds: native.Cmds<Msg>) {
+    if key == "auth" {
+        s.loaded_auth = true
+        if ok && body.len() > 0 {
+            s.token = body.clone()
+            fetch_account(mut s)
+        }
+    } else if key == "player" {
+        s.loaded_player = true
+        if ok && body.len() > 0 {
+            let p = std.json.decode<PlaybackPersist>(body) catch { _ => PlaybackPersist {} }
+            if p.queue.len() > 0 {
+                s.player.queue = p.queue.clone()
+                s.player.queue_title = p.queue_title.clone()
+                s.player.index = if p.index < p.queue.len() { p.index } else { 0 }
+                s.player.position = p.position
+                s.player.shuffle = p.shuffle
+                s.player.repeat = p.repeat.clone()
+                s.player.duration = parse_duration(p.queue[s.player.index].duration)
+                s.player.playing = false
+                s.player.loading = false
+                s.player.audio_url = ""
+                s.player.error = ""
+            }
+        }
+    } else if key == "favs" {
+        s.loaded_favs = true
+        if ok && body.len() > 0 {
+            let list = std.json.decode<Vec<Video>>(body) catch { _ => [] }
+            if s.favorites.is_empty() { s.favorites = move list }
+            s.sync_liked()
+        }
+    } else if key == "liked" {
+        s.loaded_liked = true
+        if ok && body.len() > 0 {
+            let list = std.json.decode<Vec<MusicAlbum>>(body) catch { _ => [] }
+            if s.liked_albums.is_empty() { s.liked_albums = move list }
+        }
+    } else if key == "pls" {
+        s.loaded_pls = true
+        if ok && body.len() > 0 {
+            let list = std.json.decode<Vec<UserPlaylist>>(body) catch { _ => [] }
+            if s.playlists.is_empty() { s.playlists = move list }
+        }
+    } else if key == "recent" {
+        s.loaded_recent = true
+        if ok && body.len() > 0 {
+            let list = std.json.decode<Vec<str>>(body) catch { _ => [] }
+            if s.search.recent.is_empty() { s.search.recent = move list }
+        }
+    } else if key == "settings" {
+        s.loaded_settings = true
+        if ok && (body == "Left" || body == "Right") { s.settings.swipe_direction = body.clone() }
+    }
+    let _ = cmds
+}
+
+// ---------- HTTP reply dispatch ----------
+
+pub fn handle_reply(mut s: State, id: u64, ok: bool, status: u32, body: str, mut cmds: native.Cmds<Msg>) {
+    let found = -1i64
+    let kind = ""
+    let rref = ""
+    for i in 0..s.reqs.len() {
+        if s.reqs[i].id == id {
+            found = i.to_i64()
+            kind = s.reqs[i].kind.clone()
+            rref = s.reqs[i].ref.clone()
+        }
+    }
+    if found < 0 { return }
+    let _ = s.reqs.try_remove(found.to_u64())
+    let err = error_text(body.clone())
+
+    if kind == "me" {
+        if ok {
+            let resp = std.json.decode<UserResponse>(body) catch { _ => UserResponse {} }
+            if resp.user.id.len() > 0 { s.user = .Some(resp.user) }
+        } else if status == 401 || status == 404 {
+            s.token = ""
+            s.user = .None
+            cmds.save("youtify_auth_token", "")
+        }
+    } else if kind == "favorites" {
+        if ok {
+            let resp = std.json.decode<VideosResponse>(body) catch { _ => VideosResponse {} }
+            s.favorites = resp.favorites.clone()
+            s.sync_liked()
+            s.load_library(mut cmds)
+        }
+        s.loaded_favs = true
+    } else if kind == "liked_playlists" {
+        if ok {
+            let resp = std.json.decode<LikedPlaylistsResponse>(body) catch { _ => LikedPlaylistsResponse {} }
+            s.liked_albums = resp.playlists.clone()
+            s.load_library(mut cmds)
+        }
+        s.loaded_liked = true
+    } else if kind == "playlists" {
+        if ok {
+            let resp = std.json.decode<PlaylistsResponse>(body) catch { _ => PlaylistsResponse {} }
+            s.playlists = resp.playlists.clone()
+            s.load_library(mut cmds)
+        }
+        s.loaded_pls = true
+    } else if kind == "search" {
+        s.search.loading = false
+        if ok {
+            let resp = std.json.decode<SearchResponse>(body) catch { _ => SearchResponse {} }
+            if resp.videos.len() == 0 && resp.albums.len() == 0 && resp.community_playlists.len() == 0 {
+                fallback_search(mut s, rref.clone())
+            } else {
+                s.search.results = resp.videos.clone()
+                s.search.albums = resp.albums.clone()
+                s.search.community = resp.community_playlists.clone()
+                s.search.searched = true
+                s.search.error = ""
+            }
+        } else {
+            fallback_search(mut s, rref.clone())
+            if status != 0 && status != 403 && err.len() > 0 { s.search.error = "" }
+        }
+    } else if kind == "playlist" {
+        s.coll.loading = false
+        if ok {
+            let page = std.json.decode<PlaylistPage>(body) catch { _ => PlaylistPage {} }
+            if page.title is .Some(t) { if t.len() > 0 && s.coll.kind == "album" && s.coll.title == "YouTube Playlist" { s.coll.title = t.clone() } }
+            if page.artist is .Some(a) { if a.len() > 0 { s.coll.subtitle = "Playlist · ${a.clone()}" } }
+            if page.cover_video_id is .Some(c) {
+                if c.len() > 0 {
+                    let art = cover_url(c.clone())
+                    if s.coll.cover.len() == 0 { s.coll.cover = art }
+                    if s.coll.album is .Some(album) {
+                        s.coll.album = Option<MusicAlbum>.Some(MusicAlbum { cover_video_id: c.clone(), ..album.clone() })
+                    }
+                }
+            }
+            s.coll.tracks = page.tracks.clone()
+            if page.next_page_token is .Some(t) {
+                s.coll.next_page_token = t.clone()
+                s.coll.has_more = t.len() > 0
+            } else {
+                s.coll.next_page_token = ""
+                s.coll.has_more = false
+            }
+            s.coll.error = ""
+        } else {
+            s.coll.error = if err.len() > 0 { err.clone() } else { "Couldn't load this playlist." }
+            s.coll.has_more = false
+        }
+    } else if kind == "playlist_more" {
+        s.coll.loading = false
+        if ok {
+            let page = std.json.decode<PlaylistPage>(body) catch { _ => PlaylistPage {} }
+            for t in page.tracks { s.coll.tracks.push(t.clone()) }
+            if page.next_page_token is .Some(t) {
+                s.coll.next_page_token = t.clone()
+                s.coll.has_more = t.len() > 0
+            } else {
+                s.coll.next_page_token = ""
+                s.coll.has_more = false
+            }
+        }
+    } else if kind == "create_playlist" || kind == "update_playlist" {
+        if ok {
+            let resp = std.json.decode<PlaylistsResponse>(body) catch { _ => PlaylistsResponse {} }
+            let fresh = resp.playlist.clone()
+            if fresh.id.len() > 0 {
+                if kind == "create_playlist" {
+                    let out: Vec<UserPlaylist> = []
+                    for p in s.playlists {
+                        if p.id == rref { out.push(fresh.clone()) } else { out.push(p.clone()) }
+                    }
+                    s.playlists = move out
+                } else {
+                    s.replace_playlist(fresh.clone())
+                }
+                s.load_library(mut cmds)
+            }
+        } else if kind == "create_playlist" {
+            s.notify(if err.len() > 0 { err.clone() } else { "Playlist saved on this device" })
+        }
+    } else if kind == "delete_playlist" {
+        if !ok && err.len() > 0 { s.notify(err.clone()) }
+    } else if kind == "add_track" {
+        if !ok && err.len() > 0 { s.notify(err.clone()) }
+    } else if kind == "remove_track" {
+        if !ok && err.len() > 0 { s.notify(err.clone()) }
+    } else if kind == "fav_add" || kind == "fav_del" || kind == "liked_add" || kind == "liked_rem" {
+        if !ok && err.len() > 0 { s.notify(err.clone()) }
+    } else if kind == "request_otp" {
+        s.auth.loading = false
+        if ok {
+            let resp = std.json.decode<AuthResponse>(body) catch { _ => AuthResponse {} }
+            s.auth.purpose = rref.clone()
+            s.auth.dev_otp = resp.dev_otp.clone()
+            s.auth.message = resp.message.clone()
+            s.auth.code = ""
+            s.auth.error = ""
+            s.auth.mode = "otp"
+        } else {
+            s.auth.error = if err.len() > 0 { err.clone() } else { "Could not send verification code." }
+        }
+    } else if kind == "verify_otp" {
+        s.auth.loading = false
+        if ok {
+            let resp = std.json.decode<AuthResponse>(body) catch { _ => AuthResponse {} }
+            if rref == "signup" {
+                s.auth.verification_token = resp.verification_token.clone()
+                s.auth.password = ""
+                s.auth.name = ""
+                s.auth.error = ""
+                s.auth.mode = "signup_details"
+            } else if rref == "reset" {
+                s.auth.verification_token = resp.verification_token.clone()
+                s.auth.password = ""
+                s.auth.error = ""
+                s.auth.mode = "reset_password"
+            } else {
+                if resp.token.len() > 0 {
+                    auth_success(mut s, resp.token.clone(), resp.user.clone(), mut cmds)
+                } else {
+                    s.auth.error = "Login failed."
+                }
+            }
+        } else {
+            s.auth.error = if err.len() > 0 { err.clone() } else { "Incorrect verification code." }
+        }
+    } else if kind == "register" || kind == "login" {
+        s.auth.loading = false
+        if ok {
+            let resp = std.json.decode<AuthResponse>(body) catch { _ => AuthResponse {} }
+            if resp.token.len() > 0 {
+                auth_success(mut s, resp.token.clone(), resp.user.clone(), mut cmds)
+            } else {
+                s.auth.error = "Could not sign in. Please try again."
+            }
+        } else {
+            s.auth.error = if err.len() > 0 { err.clone() } else { "Could not sign in." }
+        }
+    } else if kind == "reset_password" {
+        s.auth.loading = false
+        if ok {
+            s.auth.mode = "login"
+            s.auth.purpose = "login"
+            s.auth.password = ""
+            s.auth.code = ""
+            s.auth.error = ""
+            s.auth.message = ""
+            s.notify("Password updated. Log in with your new password.")
+        } else {
+            s.auth.error = if err.len() > 0 { err.clone() } else { "Could not reset password." }
+        }
+    } else if kind == "profile_update" {
+        if ok {
+            let resp = std.json.decode<UserResponse>(body) catch { _ => UserResponse {} }
+            if resp.user.id.len() > 0 { s.user = .Some(resp.user.clone()) }
+            s.settings.edit_name = if s.user is .Some(u) { u.name.clone() } else { "" }
+            s.settings.edit_avatar = if s.user is .Some(u) { u.avatar() } else { "" }
+            s.notify("Profile updated")
+        } else {
+            s.notify(if err.len() > 0 { err.clone() } else { "Could not update profile." })
+        }
+    } else if kind == "feedback" {
+        if ok {
+            let resp = std.json.decode<AuthResponse>(body) catch { _ => AuthResponse {} }
+            s.settings.feedback = false
+            s.notify(if resp.message.len() > 0 { resp.message.clone() } else { "Thank you! Your feedback has been sent." })
+        } else {
+            s.notify(if err.len() > 0 { err.clone() } else { "Could not send feedback." })
+        }
+    } else if kind == "friends" {
+        s.friends.loading = false
+        if ok {
+            let resp = std.json.decode<FriendsResponse>(body) catch { _ => FriendsResponse {} }
+            s.friends.friends = resp.friends.clone()
+            s.friends.incoming = resp.incoming_requests.clone()
+            s.friends.outgoing = resp.outgoing_requests.clone()
+            s.friends.loaded = true
+            s.friends.error = ""
+        } else {
+            s.friends.error = if err.len() > 0 { err.clone() } else { "Couldn't load friends." }
+        }
+    } else if kind == "friend_search" {
+        s.friends.searching = false
+        if ok {
+            let resp = std.json.decode<SearchUsersResponse>(body) catch { _ => SearchUsersResponse {} }
+            s.friends.results = resp.users.clone()
+            s.friends.error = ""
+        } else {
+            s.friends.error = if err.len() > 0 { err.clone() } else { "Couldn't search users." }
+        }
+    } else if kind == "friend_request" || kind == "friend_accept" || kind == "friend_remove" {
+        if ok {
+            if kind == "friend_request" { s.notify("Friend request sent") }
+            else if kind == "friend_accept" { s.notify("Friend added") }
+            else { s.notify("Friend removed") }
+            if !has_req(s, "friends") { s.queue_req("friends", "${API_BASE}/friends", "GET", "", true, "") }
+        } else {
+            s.notify(if err.len() > 0 { err.clone() } else { "Could not update friends." })
+        }
+    } else if kind == "spotify_preview" {
+        s.sheet_loading = false
+        if ok {
+            let resp = std.json.decode<ImportResponse>(body) catch { _ => ImportResponse {} }
+            s.sheet_preview_name = if resp.name.len() > 0 { resp.name.clone() } else { "Spotify Playlist" }
+            s.sheet_preview_owner = resp.owner_name.clone()
+            let tracks = if resp.preview.len() > 0 { resp.preview.clone() } else { resp.tracks.clone() }
+            s.sheet_preview_tracks = move tracks
+            let count = if resp.total > 0 { resp.total } else if resp.track_count > 0 { resp.track_count } else { s.sheet_preview_tracks.len() }
+            s.sheet_preview_count = count
+            s.sheet_error = ""
+        } else {
+            s.sheet_error = if err.len() > 0 { err.clone() } else { "Could not read that Spotify link." }
+        }
+    } else if kind == "spotify_import" {
+        s.sheet_loading = false
+        if ok {
+            let resp = parse_import_body(body.clone())
+            if resp.error.len() > 0 {
+                s.sheet_error = resp.error.clone()
+                return
+            }
+            let name = if resp.name.len() > 0 { resp.name.clone() } else if s.sheet_preview_name.len() > 0 { s.sheet_preview_name.clone() } else { "Imported Spotify Playlist" }
+            if resp.tracks.len() == 0 {
+                s.sheet_error = "No matching songs found on YouTube."
+                return
+            }
+            let id = "local-${cmds.time()}"
+            let pl = UserPlaylist { id: id.clone(), name: name.clone(), is_public: false, created_at: "", tracks: resp.tracks.clone() }
+            let out: Vec<UserPlaylist> = [pl.clone()]
+            let old = std.mem.take(mut s.playlists)
+            for p in move old { out.push(p) }
+            s.playlists = move out
+            s.load_library(mut cmds)
+            if s.token.len() > 0 {
+                let tracks: Vec<str> = []
+                for t in resp.tracks { tracks.push(video_json(t.clone())) }
+                let body2 = "{\"name\":${native.quoted(name)},\"isPublic\":false,\"tracks\":[${join_strs(tracks)}]}"
+                s.queue_req("create_playlist", "${API_BASE}/playlists", "POST", body2, true, id.clone())
+            }
+            s.sheet = ""
+            s.sheet_error = ""
+            s.notify("Imported ${resp.tracks.len()} songs from Spotify")
+            open_user_playlist(mut s, id)
+            cmds.haptic(.Success)
+        } else {
+            s.sheet_error = if err.len() > 0 { err.clone() } else { "Could not import that Spotify playlist." }
+        }
+    } else if kind == "room_create" {
+        s.room.loading = false
+        if ok {
+            let resp = std.json.decode<RoomResponse>(body) catch { _ => RoomResponse {} }
+            if resp.room.code.len() > 0 {
+                s.room.room = .Some(resp.room.clone())
+                s.room.member_id = if s.user is .Some(u) { u.id.clone() } else { resp.room.owner_id.clone() }
+                s.room.sheet = false
+                s.room.join_sheet = false
+                s.room.show = true
+                s.room.title_input = ""
+                s.room.tracks = []
+                s.room.error = ""
+                s.room.invited = []
+                s.room.edit_queue = false
+                s.notify("Listening Room started")
+                room_sync_player(mut s, mut cmds)
+            }
+        } else {
+            s.room.error = if err.len() > 0 { err.clone() } else { "Could not create the room." }
+        }
+    } else if kind == "room_join" {
+        s.room.loading = false
+        if ok {
+            let resp = std.json.decode<RoomResponse>(body) catch { _ => RoomResponse {} }
+            if resp.room.code.len() > 0 {
+                s.room.room = .Some(resp.room.clone())
+                s.room.member_id = resp.member_id.clone()
+                s.room.join_sheet = false
+                s.room.sheet = false
+                s.room.show = true
+                s.room.error = ""
+                s.room.invited = []
+                s.room.edit_queue = false
+                s.notify("Joined ${resp.room.title}")
+                room_sync_player(mut s, mut cmds)
+            }
+        } else {
+            s.room.error = if err.len() > 0 { err.clone() } else { "Couldn't join that room." }
+        }
+    } else if kind == "room_get" || kind == "room_state" || kind == "room_queue_add" || kind == "room_queue_remove" {
+        if ok {
+            let resp = std.json.decode<RoomResponse>(body) catch { _ => RoomResponse {} }
+            if resp.room.code.len() > 0 {
+                if s.room.room is .Some(_) { s.room.room = .Some(resp.room.clone()) }
+                room_sync_player(mut s, mut cmds)
+            }
+        } else if kind == "room_get" {
+            if status == 404 {
+                s.room.room = .None
+                s.room.show = false
+                s.notify("The room has ended")
+            }
+        } else {
+            s.notify(if err.len() > 0 { err.clone() } else { "Room action failed." })
+        }
+    } else if kind == "room_leave" {
+        if !ok && err.len() > 0 { s.notify(err.clone()) }
+    } else if kind == "room_settings" {
+        if ok {
+            let resp = std.json.decode<RoomResponse>(body) catch { _ => RoomResponse {} }
+            if resp.room.code.len() > 0 {
+                if s.room.room is .Some(_) { s.room.room = .Some(resp.room.clone()) }
+                s.notify(if resp.room.is_shared { "Shared queue enabled" } else { "Shared queue disabled" })
+            }
+        } else {
+            s.notify(if err.len() > 0 { err.clone() } else { "Could not update room settings." })
+        }
+    } else if kind == "room_invite" {
+        if ok {
+            let already = false
+            for f in s.room.invited { if f == rref { already = true } }
+            if !already { s.room.invited.push(rref.clone()) }
+            s.room.invite_error = ""
+            s.notify("Invite sent")
+        } else {
+            s.room.invite_error = if err.len() > 0 { err.clone() } else { "Could not send invite." }
+        }
+    } else if kind == "room_search" {
+        s.room.add_loading = false
+        if ok {
+            let resp = std.json.decode<SearchResponse>(body) catch { _ => SearchResponse {} }
+            s.room.add_results = resp.videos.clone()
+            if resp.videos.len() == 0 { s.room.add_error = "No songs found." } else { s.room.add_error = "" }
+        } else {
+            s.room.add_error = if err.len() > 0 { err.clone() } else { "Search failed." }
+        }
+    }
+}
+
+pub fn join_strs(items: Vec<str>) -> str {
+    let out = ""
+    for i in 0..items.len() {
+        if i > 0 { out.push(",") }
+        out.push(items[i])
+    }
+    out
+}
+
+pub fn State.toggle_favorite(mut s: State, video: Video, mut cmds: native.Cmds<Msg>) {
+    if s.is_favorite(video.id) {
+        let out: Vec<Video> = []
+        for v in s.favorites { if v.id != video.id { out.push(v.clone()) } }
+        s.favorites = move out
+        if !s.token.is_empty() { s.queue_req("fav_del", "${API_BASE}/favorites/${percent_encode(video.id)}", "DELETE", "", true, video.id.clone()) }
+        s.notify("Removed from Liked Songs")
+    } else {
+        let out: Vec<Video> = [video.clone()]
+        for v in s.favorites { if v.id != video.id { out.push(v.clone()) } }
+        s.favorites = move out
+        if !s.token.is_empty() { s.queue_req("fav_add", "${API_BASE}/favorites", "POST", video_json(video), true, video.id.clone()) }
+        s.notify("Added to Liked Songs")
+    }
+    s.sync_liked()
+    s.load_library(mut cmds)
+    cmds.haptic(.Light)
+}
+
+pub fn search_more(mut s: State) {
+    if s.search.loading || !s.search.has_more || s.search.next_page_token.len() == 0 { return }
+    s.search.loading = true
+    s.queue_req("search_more", "${API_BASE}/youtube/search?q=${percent_encode(s.search.query)}&pageToken=${percent_encode(s.search.next_page_token)}", "GET", "", false, s.search.query.clone())
+}
+
+pub fn auth_request_otp(mut s: State, mut cmds: native.Cmds<Msg>) {
+    if s.auth.loading { return }
+    s.auth.email = s.auth.pending_email.clone()
+    let purpose = s.auth.purpose.clone()
+    auth_send_otp(mut s, purpose, mut cmds)
+}
+
+pub fn ascii_upper(text: str) -> str {
+    let out = ""
+    for i in 0..text.len() {
+        out.push_byte(ascii_upper_byte(text.byte(i)))
+    }
+    out
+}

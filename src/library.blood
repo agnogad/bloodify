@@ -1,0 +1,132 @@
+namespace app
+
+pub fn library_screen(s: State, mut v: native.View<Msg>) {
+    let top = v.env.top
+    let q = s.library_query.trim().ascii_lower_str()
+    let show_liked = q.len() == 0 || "liked songs".contains(q)
+    let pls: Vec<UserPlaylist> = []
+    for p in s.playlists {
+        if q.len() == 0 || p.name.ascii_lower_str().contains(q) { pls.push(p.clone()) }
+    }
+    let albs: Vec<MusicAlbum> = []
+    for a in s.liked_albums {
+        if q.len() == 0 || a.title.ascii_lower_str().contains(q) || a.artist.ascii_lower_str().contains(q) { albs.push(a.clone()) }
+    }
+    let total = pls.len() + albs.len() + (if show_liked { 1u64 } else { 0u64 })
+    let av_url = ""
+    let av_name = ""
+    if s.user is .Some(u) { av_url = u.avatar(); av_name = u.name.clone() }
+    v.col("lib_page", native.Style { flex: 1.0, background: BLACK, padding_top: top }) { v =>
+        v.row("lib_head", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_left: 16.0, padding_right: 8.0, padding_top: 10.0, padding_bottom: 10.0, height: 56.0 }) { v =>
+            v.col("avatar", native.Style { press_opacity: 0.6 }) { v =>
+                v.on_press(.OpenProfile)
+                if s.user is .Some(u) { avatar(mut v, "a", u.avatar(), u.name.clone(), 34.0) }
+                else { avatar(mut v, "a", "", "", 34.0) }
+            }
+            v.text("title", "Your Library", native.Style { flex: 1.0, font_size: 22.0, weight: .Heavy, color: WHITE })
+            v.col("add", native.Style { width: 38.0, height: 38.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+                v.on_press(.OpenCreateSheet)
+                icon(mut v, "i", "plus", 25.0, WHITE)
+            }
+            v.col("grid", native.Style { width: 38.0, height: 38.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+                v.on_press(.LibraryGrid)
+                icon(mut v, "i", if s.library_grid { "list" } else { "grid" }, 21.0, WHITE)
+            }
+        }
+        v.row("lib_search", native.Style { dir: .Row, align: .Center, gap: 8.0, margin_left: 16.0, margin_right: 16.0, margin_bottom: 8.0, height: 42.0, radius: 6.0, background: SURFACE, padding_left: 12.0, padding_right: 4.0 }) { v =>
+            icon(mut v, "i", "search", 20.0, MUTED)
+            v.field("lib_q", s.library_query.clone(), native.Field { placeholder: "Search in Your Library", placeholder_color: MUTED, keyboard: .Search, return_key: .Search, capitalize: .None, autocorrect: false, tint: GREEN }, native.Style { flex: 1.0, height: 40.0, font_size: 13.5, weight: .Semibold, color: WHITE }) { move t => .LibraryQuery(move t) }
+            if s.library_query.len() > 0 {
+                v.col("clr", native.Style { width: 34.0, height: 34.0, align: .Center, justify: .Center }) { v =>
+                    v.on_press(.LibraryClear)
+                    icon(mut v, "i", "close", 18.0, MUTED)
+                }
+            }
+        }
+        v.row("sort", native.Style { dir: .Row, align: .Center, gap: 8.0, padding_left: 18.0, padding_right: 18.0, padding_top: 4.0, padding_bottom: 10.0 }) { v =>
+            icon(mut v, "i", "sort", 18.0, WHITE)
+            v.text("label", "Liked Songs & Playlists", native.Style { flex: 1.0, font_size: 12.0, weight: .Bold, color: WHITE })
+            v.text("count", "${total} items", native.Style { font_size: 11.0, color: MUTED })
+        }
+        v.scroll("lib_scroll", native.Style { flex: 1.0, padding_bottom: 20.0 }) { v =>
+            if s.library_grid {
+                v.col("lib_grid", native.Style { padding_left: 16.0, padding_right: 16.0, gap: 12.0 }) { v =>
+                    let i = 0u64
+                    while i < total {
+                        v.row("gr${i / 2}", native.Style { dir: .Row, gap: 12.0 }) { v =>
+                            grid_cell(s, pls, albs, show_liked, i, "gc$i", mut v)
+                            if i + 1 < total { grid_cell(s, pls, albs, show_liked, i + 1, "gc${i + 1}", mut v) }
+                            else { v.space("gempty", native.Style { flex: 1.0 }) }
+                        }
+                        i += 2
+                    }
+                }
+            } else {
+                v.col("lib_rows", native.Style { padding_left: 10.0, padding_right: 10.0, gap: 2.0 }) { v =>
+                    if show_liked {
+                        library_row(mut v, "row_liked", "Liked Songs", "${s.favorites.len()} liked songs", "", true, false, "", "", false, .OpenLiked, .Noop)
+                    }
+                    for p in pls {
+                        let sub = "${if p.is_public { "Public" } else { "Private" }} · ${plural(p.tracks.len(), "song", "songs")}"
+                        let pid = p.id.clone()
+                        let label = p.name.clone()
+                        library_row(mut v, "row_pl_$pid", label.clone(), sub, p.art(), false, true, av_url.clone(), av_name.clone(), true, .OpenUserPlaylist(pid.clone()), .OpenPlaylistSettings(pid.clone()))
+                    }
+                    for a in albs {
+                        let aid = a.playlist_id.clone()
+                        let label = a.title.clone()
+                        library_row(mut v, "row_al_$aid", label.clone(), "Playlist · ${a.artist}", a.art(), false, false, "", "", false, .OpenAlbum(a.clone()), .Noop)
+                    }
+                    if pls.len() == 0 && albs.len() == 0 {
+                        v.col("lib_empty", native.Style { padding: 24.0 }) { v =>
+                            v.text("t", if q.len() == 0 { "Tap + to create a playlist, or heart any playlist to save it here." } else { "No matching playlists found." }, native.Style { font_size: 13.5, color: MUTED, line_height: 20.0 })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn grid_cell(s: State, pls: Vec<UserPlaylist>, albs: Vec<MusicAlbum>, show_liked: bool, i: u64, key: str, mut v: native.View<Msg>) {
+    let offset = if show_liked { 1u64 } else { 0u64 }
+    v.col(key, native.Style { flex: 1.0, padding: 6.0, radius: 8.0, background: native.rgb(0x181818), gap: 8.0, press_opacity: 0.75 }) { v =>
+        if show_liked && i == 0 {
+            v.on_press(.OpenLiked)
+            v.col("liked_art", native.Style { width_pct: 100.0, aspect: 1.0, radius: 6.0, align: .Center, justify: .Center, background: native.rgb(0x450AF5), gradient_to: native.rgb(0x9BB8F0), gradient_angle: 135.0 }) { v =>
+                icon(mut v, "h", "heart", 46.0, WHITE)
+            }
+            v.col("meta", native.Style { gap: 3.0 }) { v =>
+                v.lines("t", "Liked Songs", 1, native.Style { font_size: 13.0, weight: .Bold, color: WHITE })
+                v.text("s", "${s.favorites.len()} liked songs", native.Style { font_size: 11.0, color: MUTED })
+            }
+            return
+        }
+        let idx = i - offset
+        if idx < pls.len() {
+            let p = pls[idx]
+            let sub = "${if p.is_public { "Public" } else { "Private" }} · ${plural(p.tracks.len(), "song", "songs")}"
+            v.on_press(.OpenUserPlaylist(p.id.clone()))
+            v.on_long_press(.OpenPlaylistSettings(p.id.clone()))
+            v.stack("pic") { v =>
+                square_image(mut v, "art", p.art(), native.rgb(0x2D2D2D), 6.0)
+                v.col("badge_wrap", native.Style { position: .Absolute, left: 6.0, top: 6.0 }) { v =>
+                    if s.user is .Some(u) { avatar(mut v, "badge", u.avatar(), u.name.clone(), 20.0) }
+                    else { avatar(mut v, "badge", "", "", 20.0) }
+                }
+            }
+            v.col("meta", native.Style { gap: 3.0 }) { v =>
+                v.lines("t", p.name.clone(), 1, native.Style { font_size: 13.0, weight: .Bold, color: WHITE })
+                v.lines("s", sub, 1, native.Style { font_size: 11.0, color: MUTED })
+            }
+        } else {
+            let a = albs[idx - pls.len()]
+            v.on_press(.OpenAlbum(a.clone()))
+            square_image(mut v, "art", a.art(), native.rgb(0x2D2D2D), 6.0)
+            v.col("meta", native.Style { gap: 3.0 }) { v =>
+                v.lines("t", a.title.clone(), 1, native.Style { font_size: 13.0, weight: .Bold, color: WHITE })
+                v.lines("s", "Playlist · ${a.artist}", 1, native.Style { font_size: 11.0, color: MUTED })
+            }
+        }
+    }
+}

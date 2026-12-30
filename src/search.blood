@@ -1,0 +1,179 @@
+namespace app
+
+priv fn search_field(s: State, mut v: native.View<Msg>) {
+    let active = s.search.searched || s.search.query.len() > 0
+    v.row("search_row", native.Style { dir: .Row, align: .Center, gap: 4.0, padding_left: if active { 6.0 } else { 16.0 }, padding_right: 16.0, padding_bottom: 8.0 }) { v =>
+        if active {
+            v.col("back", native.Style { width: 40.0, height: 44.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+                v.on_press(.SearchClear)
+                icon(mut v, "i", "arrow_back", 22.0, WHITE)
+            }
+        }
+        v.row("pill", native.Style { flex: 1.0, height: 48.0, dir: .Row, align: .Center, radius: 5.0, background: WHITE, padding_left: 10.0, padding_right: 4.0 }) { v =>
+            icon(mut v, "s", "search", 21.0, BLACK)
+            v.field("search_field", s.search.input.clone(), native.Field { placeholder: "What do you want to listen to?", placeholder_color: native.rgb(0x535353), keyboard: .Search, return_key: .Search, capitalize: .None, autocorrect: false, tint: BLACK }, native.Style { flex: 1.0, height: 44.0, padding_left: 8.0, font_size: 14.0, weight: .Semibold, color: BLACK }) { move t => .SearchInput(move t) }
+            v.on_submit(.SearchSubmit)
+            if s.search.input.len() > 0 {
+                v.col("clear", native.Style { width: 34.0, height: 34.0, align: .Center, justify: .Center, press_opacity: 0.5 }) { v =>
+                    v.on_press(.SearchClear)
+                    icon(mut v, "i", "close", 20.0, BLACK)
+                }
+                v.col("go", native.Style { width: 34.0, height: 34.0, align: .Center, justify: .Center, press_opacity: 0.5 }) { v =>
+                    v.on_press(.SearchSubmit)
+                    icon(mut v, "i", "arrow_forward", 20.0, BLACK)
+                }
+            }
+        }
+    }
+}
+
+priv fn recent_body(s: State, mut v: native.View<Msg>) {
+    if s.search.recent.len() > 0 {
+        v.text("recent_h", "Recent searches", native.Style { font_size: 15.0, weight: .Heavy, color: WHITE, padding_left: 20.0, padding_right: 20.0, padding_top: 10.0, padding_bottom: 8.0 })
+        for q in s.search.recent {
+            let label = q.clone()
+            v.row("rq_${label}", native.Style { dir: .Row, align: .Center, gap: 12.0, padding_x: 20.0, padding_y: 10.0, press_opacity: 0.6 }) { v =>
+                v.on_press(.SearchRecent(label.clone()))
+                icon(mut v, "i", "search", 18.0, MUTED)
+                v.text("q", label.clone(), native.Style { flex: 1.0, font_size: 14.0, weight: .Semibold, color: WHITE })
+                icon(mut v, "a", "arrow_forward", 16.0, MUTED)
+            }
+        }
+        v.space("gap", native.Style { height: 8.0 })
+    }
+    v.text("browse_h", "Browse all", native.Style { font_size: 19.0, weight: .Heavy, color: WHITE, padding_left: 18.0, padding_right: 18.0, padding_top: 14.0, padding_bottom: 10.0 })
+    let cats: Vec<(str, str, native.Color)> = [
+        ("Pop", "Pop hits and new releases", native.rgb(0xE13300))
+        ("Hip-Hop", "Fresh rap and trap", native.rgb(0xBA5A31))
+        ("Chill", "Relax and unwind", native.rgb(0x1E3264))
+        ("Workout", "Get your heart rate up", native.rgb(0x777777))
+        ("Party", "Tonight's playlist", native.rgb(0xE8115B))
+        ("R&B", "Smooth soul and grooves", native.rgb(0x8D67AB))
+        ("Indie", "New and emerging", native.rgb(0x608108))
+        ("Rock", "Classic and modern", native.rgb(0xE91429))
+    ]
+    v.col("cats", native.Style { padding_x: 16.0, gap: 10.0 }) { v =>
+        let i = 0u64
+        while i < cats.len() {
+            let c1 = cats[i]
+            let rowkey = "catrow${i / 2}"
+            v.row(rowkey, native.Style { dir: .Row, gap: 10.0 }) { v =>
+                browse_cat(c1, "cat_${c1.0}", mut v)
+                if i + 1 < cats.len() {
+                    let c2 = cats[i + 1]
+                    browse_cat(c2, "cat_${c2.0}", mut v)
+                } else {
+                    v.space("cat_empty", native.Style { flex: 1.0, height: 88.0 })
+                }
+            }
+            i += 2
+        }
+    }
+}
+
+priv fn browse_cat(c: (str, str, native.Color), key: str, mut v: native.View<Msg>) {
+    v.col(key, native.Style { flex: 1.0, height: 88.0, radius: 6.0, padding: 12.0, background: c.2, overflow: .Hidden, press_opacity: 0.8 }) { v =>
+        v.on_press(.SearchRecent(c.0.clone()))
+        v.text("t", c.0.clone(), native.Style { font_size: 17.0, weight: .Heavy, color: WHITE })
+        v.space("sp", native.Style { flex: 1.0 })
+        icon(mut v, "i", "play", 20.0, WHITE)
+    }
+}
+
+priv fn results_body(s: State, mut v: native.View<Msg>) {
+    if s.search.loading {
+        for i in 0..6 {
+            v.row("sk_$i", native.Style { dir: .Row, align: .Center, gap: 12.0, padding_x: 16.0, padding_y: 8.0 }) { v =>
+                skeleton_box(mut v, "n", 16.0, 12.0, 4.0)
+                skeleton_box(mut v, "a", 48.0, 48.0, 4.0)
+                v.col("lines", native.Style { flex: 1.0, gap: 8.0 }) { v =>
+                    skeleton_box(mut v, "t", 170.0, 13.0, 4.0)
+                    skeleton_box(mut v, "s", 110.0, 10.0, 4.0)
+                }
+            }
+        }
+        return
+    }
+    if s.search.error.len() > 0 {
+        v.text("err", s.search.error.clone(), native.Style { color: ORANGE, font_size: 13.0, padding_x: 18.0, padding_y: 12.0 })
+    }
+    let videos = s.search.results.clone()
+    if videos.len() == 0 && s.search.albums.len() == 0 && s.search.community.len() == 0 {
+        empty_state(mut v, "empty", "No songs found", "Try searching for another artist, song or album.")
+        return
+    }
+    let first = if videos.len() > 5 { 5u64 } else { videos.len() }
+    let i = 0u64
+    while i < first {
+        let video = videos[i].clone()
+        let liked = s.is_favorite(video.id.clone())
+        track_row(mut v, "res_${video.id}", i, video.clone(), liked, true, .PlaySearch(i), .OpenSongSheet(video.clone()), .ToggleFavorite(video.clone()))
+        i += 1
+    }
+    let cards = search_cards(s)
+    if cards.len() > 0 {
+        v.row("pl_head", native.Style { dir: .Row, align: .Center, justify: .Between, padding_left: 18.0, padding_right: 14.0, padding_top: 14.0, padding_bottom: 10.0 }) { v =>
+            v.text("t", "Playlists", native.Style { font_size: 16.0, weight: .Bold, color: WHITE })
+            v.col("all", native.Style { padding_x: 8.0, padding_y: 4.0, press_opacity: 0.6 }) { v =>
+                v.on_press(.SeeAll("Search Playlists"))
+                v.text("a", "Show all", native.Style { font_size: 12.5, weight: .Bold, color: MUTED })
+            }
+        }
+        v.row("cards", native.Style { dir: .Row, align: .Start, gap: 12.0, padding_x: 14.0, padding_bottom: 12.0 }) { v =>
+            let ci = 0u64
+            while ci < cards.len() && ci < 2 {
+                let c = cards[ci]
+                search_playlist_card(mut v, "sc_$ci", c.0.clone(), c.1.clone(), c.2.clone(), c.3, c.4.clone())
+                ci += 1
+            }
+            if cards.len() == 1 { v.space("fill", native.Style { flex: 1.0 }) }
+        }
+    }
+    if videos.len() > 5 {
+        let j = 5u64
+        while j < videos.len() {
+            let video = videos[j].clone()
+            let liked = s.is_favorite(video.id.clone())
+            track_row(mut v, "res_${video.id}", j, video.clone(), liked, true, .PlaySearch(j), .OpenSongSheet(video.clone()), .ToggleFavorite(video.clone()))
+            j += 1
+        }
+    }
+}
+
+priv fn search_cards(s: State) -> Vec<(str, str, str, bool, Msg)> {
+    let out: Vec<(str, str, str, bool, Msg)> = []
+    for c in s.search.community {
+        if out.len() >= 2 { break }
+        let cnt = plural(c.track_count, "song", "songs")
+        let sub = "By ${c.owner_name} · $cnt"
+        out.push((c.name.clone(), sub, c.art(), true, .OpenCommunity(c.clone())))
+    }
+    for a in s.search.albums {
+        if out.len() >= 2 { break }
+        out.push((a.title.clone(), "Playlist · ${a.artist}", a.art(), false, .OpenAlbum(a.clone())))
+    }
+    out
+}
+
+pub fn search_screen(s: State, mut v: native.View<Msg>) {
+    let top = v.env.top
+    v.col("search_page", native.Style { flex: 1.0, background: BLACK, padding_top: top }) { v =>
+        let active = s.search.searched || s.search.query.len() > 0
+        if !active {
+            v.row("head", native.Style { dir: .Row, align: .Center, justify: .Between, padding_left: 20.0, padding_right: 16.0, padding_top: 16.0, padding_bottom: 14.0 }) { v =>
+                v.text("t", "Search", native.Style { font_size: 25.0, weight: .Heavy, color: WHITE })
+                v.row("join", native.Style { dir: .Row, align: .Center, gap: 6.0, padding_x: 12.0, padding_y: 8.0, radius: 8.0, background: SURFACE, press_opacity: 0.7 }) { v =>
+                    v.on_press(.OpenJoinRoomSheet)
+                    icon(mut v, "i", "room", 16.0, GREEN)
+                    v.text("l", "Join room", native.Style { font_size: 12.5, weight: .Bold, color: WHITE })
+                }
+            }
+        } else {
+            v.space("top_gap", native.Style { height: 12.0 })
+        }
+        search_field(s, mut v)
+        v.scroll("search_scroll", native.Style { flex: 1.0, padding_bottom: 24.0 }) { v =>
+            if active { results_body(s, mut v) } else { recent_body(s, mut v) }
+        }
+    }
+}

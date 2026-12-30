@@ -1,0 +1,455 @@
+namespace app
+
+pub const API_BASE: str = "https://youtify-server.vercel.app"
+
+pub const GREEN: native.Color = native.rgb(0x1ED760)
+pub const BLACK: native.Color = native.rgb(0x121212)
+pub const SURFACE: native.Color = native.rgb(0x242424)
+pub const FIELD_BG: native.Color = native.rgb(0x3E3E3E)
+pub const MUTED: native.Color = native.rgb(0xB3B3B3)
+pub const SHEET_BG: native.Color = native.rgb(0x282828)
+pub const WHITE: native.Color = native.rgb(0xFFFFFF)
+pub const RED: native.Color = native.rgb(0xE57373)
+pub const ORANGE: native.Color = native.rgb(0xFFB74D)
+pub const SEP: native.Color = native.rgb(0x2A2A2A)
+
+@derive(Eq, std.Json)
+pub struct Video {
+    @std.Json(rename_all: "camelCase") id: str = ""
+    title: str = ""
+    artist: str = "YouTube Music"
+    views: str = "YouTube Music"
+    duration: str = ""
+    audio_url: Option<str> = .None
+    artwork_url: Option<str> = .None
+    added_by_id: Option<str> = .None
+    added_by_name: Option<str> = .None
+}
+
+pub fn Video.art(v: Video) -> str {
+    if v.artwork_url is .Some(url) { if url.len() > 0 { return url.clone() } }
+    if v.id.len() == 0 { return "" }
+    "https://i.ytimg.com/vi/${v.id}/mqdefault.jpg"
+}
+
+pub fn hd_art_url(url: str) -> str {
+    if url.contains("mqdefault.jpg") { return std.text.replace(url, "mqdefault.jpg", "maxresdefault.jpg") }
+    if url.contains("hqdefault.jpg") { return std.text.replace(url, "hqdefault.jpg", "maxresdefault.jpg") }
+    url.clone()
+}
+
+pub fn Video.hd_art(v: Video) -> str {
+    hd_art_url(v.art())
+}
+
+pub fn Video.direct_audio(v: Video) -> str {
+    if v.audio_url is .Some(url) { return url.clone() }
+    ""
+}
+
+pub fn Video.by_name(v: Video) -> str {
+    if v.added_by_name is .Some(name) { return name.clone() }
+    ""
+}
+
+@derive(Eq, std.Json)
+pub struct MusicAlbum {
+    @std.Json(rename_all: "camelCase") playlist_id: str = ""
+    title: str = "Playlist"
+    artist: str = "YouTube Music"
+    cover_video_id: str = ""
+    cover_url: Option<str> = .None
+}
+
+pub fn MusicAlbum.art(a: MusicAlbum) -> str {
+    if a.cover_url is .Some(url) { if url.len() > 0 { return url.clone() } }
+    if a.cover_video_id.len() > 0 { return "https://i.ytimg.com/vi/${a.cover_video_id}/mqdefault.jpg" }
+    ""
+}
+
+@derive(Eq, std.Json)
+pub struct UserPlaylist {
+    id: str = ""
+    @std.Json(rename_all: "camelCase") name: str = ""
+    is_public: bool = false
+    created_at: str = ""
+    tracks: Vec<Video> = []
+}
+
+pub fn UserPlaylist.art(p: UserPlaylist) -> str {
+    if p.tracks.len() > 0 { return p.tracks[0].art() }
+    ""
+}
+
+@derive(Eq, std.Json)
+pub struct CommunityPlaylist {
+    @std.Json(rename_all: "camelCase") id: str = ""
+    name: str = "Playlist"
+    owner_name: str = "Youtify User"
+    cover_video_id: str = ""
+    cover_url: Option<str> = .None
+    track_count: u64 = 0
+    tracks: Vec<Video> = []
+}
+
+pub fn CommunityPlaylist.art(c: CommunityPlaylist) -> str {
+    if c.cover_url is .Some(url) { if url.len() > 0 { return url.clone() } }
+    if c.cover_video_id.len() > 0 { return "https://i.ytimg.com/vi/${c.cover_video_id}/mqdefault.jpg" }
+    if c.tracks.len() > 0 { return c.tracks[0].art() }
+    ""
+}
+
+@derive(Eq, std.Json)
+pub struct AuthUser {
+    id: str = ""
+    @std.Json(rename_all: "camelCase") email: str = ""
+    name: str = "Music lover"
+    email_verified: bool = true
+    played_count: u64 = 0
+    avatar_url: Option<str> = .None
+    created_at: Option<str> = .None
+}
+
+pub fn AuthUser.avatar(u: AuthUser) -> str {
+    if u.avatar_url is .Some(url) { return url.clone() }
+    ""
+}
+
+pub fn AuthUser.initials(u: AuthUser) -> str { initials(u.name) }
+
+@derive(Eq, std.Json)
+pub struct Friend {
+    @std.Json(rename_all: "camelCase") id: str = ""
+    name: str = ""
+    avatar_url: Option<str> = .None
+    friendship_id: str = ""
+}
+
+pub fn Friend.avatar(f: Friend) -> str {
+    if f.avatar_url is .Some(url) { return url.clone() }
+    ""
+}
+
+pub fn FriendUserResult.avatar(u: FriendUserResult) -> str {
+    if u.avatar_url is .Some(url) { return url.clone() }
+    ""
+}
+
+@derive(Eq, std.Json)
+pub struct FriendRequest {
+    @std.Json(rename_all: "camelCase") id: str = ""
+    user: Friend = Friend {}
+    created_at: str = ""
+}
+
+@derive(Eq, std.Json)
+pub struct FriendUserResult {
+    @std.Json(rename_all: "camelCase") id: str = ""
+    name: str = ""
+    avatar_url: Option<str> = .None
+    relation_status: str = "none"
+    friendship_id: Option<str> = .None
+}
+
+@derive(Eq, std.Json)
+pub struct FriendsResponse {
+    @std.Json(rename_all: "camelCase") friends: Vec<Friend> = []
+    incoming_requests: Vec<FriendRequest> = []
+    outgoing_requests: Vec<FriendRequest> = []
+}
+
+@derive(Eq, std.Json)
+pub struct SearchUsersResponse {
+    @std.Json(rename_all: "camelCase") users: Vec<FriendUserResult> = []
+}
+
+@derive(Eq, std.Json)
+pub struct RoomMember {
+    @std.Json(rename_all: "camelCase") id: str = ""
+    name: str = ""
+    avatar_url: Option<str> = .None
+    is_owner: bool = false
+}
+
+pub fn RoomMember.avatar(m: RoomMember) -> str {
+    if m.avatar_url is .Some(url) { return url.clone() }
+    ""
+}
+
+@derive(Eq, std.Json)
+pub struct Room {
+    @std.Json(rename_all: "camelCase") code: str = ""
+    title: str = ""
+    owner_id: str = ""
+    owner_name: str = ""
+    queue: Vec<Video> = []
+    current_index: u64 = 0
+    is_playing: bool = false
+    is_shared: bool = false
+    position_ms: u64 = 0
+    updated_at: u64 = 0
+    max_members: u64 = 4
+    members: Vec<RoomMember> = []
+}
+
+@derive(Eq, std.Json)
+pub struct RoomResponse {
+    @std.Json(rename_all: "camelCase") room: Room = Room {}
+    member_id: str = ""
+    error: str = ""
+    ok: bool = false
+}
+
+@derive(Eq, std.Json)
+pub struct SearchResponse {
+    @std.Json(rename_all: "camelCase") videos: Vec<Video> = []
+    albums: Vec<MusicAlbum> = []
+    community_playlists: Vec<CommunityPlaylist> = []
+    next_page_token: Option<str> = .None
+    has_more: bool = false
+}
+
+@derive(Eq, std.Json)
+pub struct PlaylistPage {
+    @std.Json(rename_all: "camelCase") title: Option<str> = .None
+    artist: Option<str> = .None
+    cover_video_id: Option<str> = .None
+    tracks: Vec<Video> = []
+    next_page_token: Option<str> = .None
+    error: str = ""
+}
+
+@derive(Eq, std.Json)
+pub struct VideosResponse {
+    @std.Json(rename_all: "camelCase") videos: Vec<Video> = []
+    favorites: Vec<Video> = []
+    playlists: Vec<MusicAlbum> = []
+    suggestions: Vec<str> = []
+    unavailable_ids: Vec<str> = []
+    error: str = ""
+}
+
+@derive(Eq, std.Json)
+pub struct PlaylistsResponse {
+    @std.Json(rename_all: "camelCase") playlists: Vec<UserPlaylist> = []
+    playlist: UserPlaylist = UserPlaylist {}
+    error: str = ""
+}
+
+@derive(Eq, std.Json)
+pub struct ErrorBody {
+    error: str = ""
+    message: str = ""
+}
+
+@derive(Eq, std.Json)
+pub struct UserResponse {
+    @std.Json(rename_all: "camelCase") user: AuthUser = AuthUser {}
+    error: str = ""
+}
+
+@derive(Eq, std.Json)
+pub struct LikedPlaylistsResponse {
+    @std.Json(rename_all: "camelCase") playlists: Vec<MusicAlbum> = []
+    error: str = ""
+}
+
+@std.Json(rename_all: "camelCase")
+@derive(Eq, std.Json)
+pub struct AuthResponse {
+    token: str = ""
+    user: AuthUser = AuthUser {}
+    verification_token: str = ""
+    message: str = ""
+    dev_otp: str = ""
+    error: str = ""
+    ok: bool = false
+}
+
+@std.Json(rename_all: "camelCase")
+@derive(Eq, std.Json)
+pub struct ImportResponse {
+    playlist: UserPlaylist = UserPlaylist {}
+    matched: u64 = 0
+    total: u64 = 0
+    error: str = ""
+    preview: Vec<Video> = []
+    tracks: Vec<Video> = []
+    name: str = ""
+    title: str = ""
+    owner_name: str = ""
+    matched_count: u64 = 0
+    total_spotify_tracks: u64 = 0
+    track_count: u64 = 0
+    playlist_id: str = ""
+    cover_url: Option<str> = .None
+}
+
+@std.Json(rename_all: "camelCase")
+@derive(Eq, std.Json)
+pub struct ImportEvent {
+    type: str = ""
+    name: str = ""
+    error: str = ""
+    tracks: Vec<Video> = []
+}
+
+@derive(Eq, std.Json)
+pub struct AudioSourceInfo {
+    url: str = ""
+    duration: f32 = 0.0
+    title: str = ""
+    artist: str = ""
+    source: str = ""
+    error: str = ""
+    ok: bool = true
+}
+
+@derive(Eq, std.Json)
+pub struct AudioState {
+    playing: bool = false
+    position: f32 = 0.0
+    duration: f32 = 0.0
+    ended: bool = false
+    loading: bool = false
+    error: str = ""
+}
+
+pub fn demo_videos() -> Vec<Video> {
+    [
+        video("kJQP7kiw5Fk", "Despacito", "Luis Fonsi, Daddy Yankee", "8.6B views", "4:42"),
+        video("JGwWNGJdvx8", "Shape of You", "Ed Sheeran", "6.3B views", "3:53"),
+        video("RgKAFK5djSk", "See You Again", "Wiz Khalifa, Charlie Puth", "6.2B views", "3:57"),
+        video("CevxZvSJLk8", "Roar", "Katy Perry", "4.1B views", "3:42"),
+        video("YQHsXMglC9A", "Hello", "Adele", "3.2B views", "4:55"),
+        video("OPf0YbXqDm0", "Uptown Funk", "Mark Ronson, Bruno Mars", "5.1B views", "4:30"),
+    ]
+}
+
+pub fn video(id: str, title: str, artist: str, views: str, duration: str) -> Video {
+    Video { id: id.clone(), title: title.clone(), artist: artist.clone(), views: views.clone(), duration: duration.clone() }
+}
+
+pub fn quick_albums() -> Vec<MusicAlbum> {
+    [
+        album("PL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i", "Top 100 Songs Global", "YouTube Music", "Ddm7VUgw5Vw"),
+        album("PLMC9KNkIncKtPzgY-5rmhvj7fax8fdxoj", "Timeless Pop Hits", "Pop Music", "kPa7bsKwL-c"),
+        album("PLWEYu6iG-sMP9wz5E5D7vtu7G2ySnSuI1", "Hip-Hop Workout", "Trap & Rap", "B3mw55tZKIw"),
+        album("PLafSq5UblCNWzrBiEOwBeIdoU8AFXfTqp", "Old Songs Classics", "Evergreen Hindi", "yIzCBU0_LyY"),
+        album("PLrEnWoR732-BHrPp_Pm8_VleD68f9s14-", "Popular Right Now", "YouTube Trending", "ftaXMKV3ffE"),
+        album("PL8A83124F1D79BD4F", "All-Time Legends", "Most Viewed", "kJQP7kiw5Fk"),
+        album("PLWEYu6iG-sMMFQt9awzCT-YV2senpNup3", "Gym & Motivation", "Energy Mix", "Nk4hketMT0M"),
+    ]
+}
+
+pub fn top_mix_albums() -> Vec<MusicAlbum> {
+    [
+        album("PLDIoUOhQQPlWm_njQtKkNIk5RYSGgzomm", "My Mix Songs", "Chillax", "byxFUKxhT3s"),
+        album("PLgzTt0k8mXzEk586ze4BjvDXR7c-TUSnx", "Top 50 Global Mix", "Weekly Update", "aAkMkVFwAoo"),
+        album("PLMC9KNkIncKvYin_USF1qoJQnIyMAfRxl", "Throwback Pop Mix", "All-Time Favorites", "JGwWNGJdvx8"),
+        album("PL4fGSI1pDJn6O1LS0XSdF3RyO0Rq_LDeI", "US Top 100 Mix", "Charts", "nUsrYVxrDwI"),
+        album("PLWEYu6iG-sMNugjqMCd-P3sxiOgERRWIv", "Uplifting & Acoustic", "Feel Good", "w_dmpFSyiaI"),
+    ]
+}
+
+pub fn demo_albums() -> Vec<MusicAlbum> {
+    [
+        album("PLDIoUOhQQPlXr63I_vwF9GD8sAKh77dWU", "Top Songs 2026", "Chillax", "Rt9tW3cMLhI"),
+        album("PLO7-VO1D0_6MlO4UxJWFBUq3U-7zoIBf7", "Today's Top Hits", "Lit Trending Music", "ko70cExuzZM"),
+        album("PLFcGX84jKOu5_K-w5jo9KkmrVvWzBMv-F", "Global Trending Hits", "MusicCharts Trending", "lk5Tg6RB5ew"),
+        album("PL4fGSI1pDJn5kI81J1fYWK5eZRl1zJ5kM", "Top 100 Music Videos", "Global Charts", "fcnDmrtj6Sk"),
+        album("PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI", "Popular Music Videos", "YouTube Music", "fOT0BUpITw8"),
+    ]
+}
+
+pub fn album(id: str, title: str, artist: str, cover: str) -> MusicAlbum {
+    MusicAlbum { playlist_id: id.clone(), title: title.clone(), artist: artist.clone(), cover_video_id: cover.clone() }
+}
+
+pub fn cover_url(cover: str) -> str {
+    if cover.len() > 0 { "https://i.ytimg.com/vi/${cover}/mqdefault.jpg" } else { "" }
+}
+
+
+pub fn ascii_upper_byte(b: u8) -> u8 { if b >= 97 && b <= 122 { b - 32 } else { b } }
+
+pub fn upper_first(s: str) -> str {
+    if s.len() == 0 { return "" }
+    let out = ""
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        out.push_byte(if i == 0 { ascii_upper_byte(b) } else { b })
+    }
+    out
+}
+
+pub fn initials(name: str) -> str {
+    let clean = name.trim()
+    if clean.len() == 0 { return "U" }
+    let out = ""
+    out.push_byte(ascii_upper_byte(clean.byte(0)))
+    for i in 0..clean.len() {
+        if clean.byte(i) == ' ' && i + 1 < clean.len() {
+            out.push_byte(ascii_upper_byte(clean.byte(i + 1)))
+            break
+        }
+    }
+    out
+}
+
+pub fn percent_encode(s: str) -> str {
+    let out = ""
+    let hex = "0123456789ABCDEF"
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let keep = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45 || b == 95 || b == 46 || b == 126
+        if keep {
+            out.push_byte(b)
+        } else {
+            out.push_byte('%')
+            let hi = ((b >> 4) & 15).to_u64()
+            let lo = (b & 15).to_u64()
+            out.push_byte(hex.byte(hi))
+            out.push_byte(hex.byte(lo))
+        }
+    }
+    out
+}
+
+pub fn contains_any(hay: str, needle: str) -> bool { hay.ascii_lower_str().contains(needle.ascii_lower_str()) }
+
+pub fn format_time(seconds: f32) -> str {
+    let total = if seconds < 0.0 { 0 } else { seconds.to_u64() }
+    let m = total / 60
+    let s = total % 60
+    if s < 10 { "$m:0$s" } else { "$m:$s" }
+}
+
+pub fn parse_duration(text: str) -> f32 {
+    let mut_total = 0u64
+    let part = 0u64
+    let any = false
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b >= 48 && b <= 57 {
+            part = part * 10 + (b - 48).to_u64()
+            any = true
+        } else if b == 58 {
+            mut_total = mut_total * 60 + part
+            part = 0
+        }
+    }
+    if !any { return 0.0 }
+    (mut_total * 60 + part).to_f32()
+}
+
+pub fn plural(n: u64, one: str, many: str) -> str { if n == 1 { "$n $one" } else { "$n $many" } }
+
+pub fn join_by(items: Vec<str>) -> str {
+    let out = ""
+    for i in 0..items.len() {
+        if i > 0 { out.push(", ") }
+        out.push(items[i])
+    }
+    out
+}

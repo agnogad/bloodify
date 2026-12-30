@@ -1,0 +1,420 @@
+namespace app
+
+pub fn room_sheet(s: State, mut v: native.View<Msg>) {
+    v.col("room_sheet_root", native.Style { flex: 1.0, background: native.rgb(0x1E1E1E) }) { v =>
+        v.row("head", native.Style { dir: .Row, align: .Center, justify: .Between, padding_x: 20.0, padding_top: 18.0, padding_bottom: 10.0 }) { v =>
+            v.text("t", "Start a Listening Room", native.Style { font_size: 19.0, weight: .Heavy, color: WHITE })
+            v.col("x", native.Style { width: 34.0, height: 34.0, align: .Center, justify: .Center }) { v =>
+                v.on_press(.CloseRoomSheet)
+                icon(mut v, "i", "close", 20.0, MUTED)
+            }
+        }
+        v.col("body", native.Style { padding_x: 20.0, gap: 12.0 }) { v =>
+            v.text("hint", "Listen together in sync. Start a room with your current song, or share a room code with friends.", native.Style { font_size: 13.5, color: MUTED, line_height: 19.0 })
+            v.text("lbl", "Room name (optional)", native.Style { font_size: 12.0, weight: .Bold, color: MUTED })
+            v.field("rtitle", s.room.title_input.clone(), native.Field { placeholder: "Listening Room", placeholder_color: MUTED, capitalize: .Sentences, return_key: .Done, tint: GREEN, max_length: 60 }, native.Style { height: 48.0, padding_x: 12.0, radius: 8.0, background: native.rgb(0x333333), font_size: 14.0, color: WHITE }) { move t => .RoomTitleInput(move t) }
+            if s.room.error.len() > 0 {
+                v.text("rerr", s.room.error.clone(), native.Style { font_size: 13.0, color: ORANGE })
+            }
+            primary_button(mut v, "create", if s.room.loading { "Starting…" } else { "Start room" }, .CreateRoom, !s.room.loading)
+            v.col("join_link", native.Style { align: .Center, padding_y: 10.0, press_opacity: 0.6 }) { v =>
+                v.on_press(.OpenJoinRoomSheet)
+                v.text("t", "Join with a room code", native.Style { font_size: 14.0, weight: .Bold, color: WHITE })
+            }
+        }
+    }
+}
+
+pub fn join_room_sheet(s: State, mut v: native.View<Msg>) {
+    v.col("join_root", native.Style { flex: 1.0, background: native.rgb(0x1E1E1E) }) { v =>
+        v.row("head", native.Style { dir: .Row, align: .Center, justify: .Between, padding_x: 20.0, padding_top: 18.0, padding_bottom: 10.0 }) { v =>
+            v.text("t", "Join a room", native.Style { font_size: 19.0, weight: .Heavy, color: WHITE })
+            v.col("x", native.Style { width: 34.0, height: 34.0, align: .Center, justify: .Center }) { v =>
+                v.on_press(.CloseRoomSheet)
+                icon(mut v, "i", "close", 20.0, MUTED)
+            }
+        }
+        v.col("body", native.Style { padding_x: 20.0, gap: 12.0 }) { v =>
+            v.text("hint", "Enter the room code a friend shared with you.", native.Style { font_size: 13.5, color: MUTED, line_height: 19.0 })
+            v.field("rcode", s.room.code_input.clone(), native.Field { placeholder: "A7K9M2X", placeholder_color: MUTED, capitalize: .Characters, return_key: .Go, autocorrect: false, tint: GREEN, max_length: 12 }, native.Style { height: 52.0, padding_x: 14.0, radius: 8.0, background: native.rgb(0x333333), font_size: 18.0, weight: .Bold, color: WHITE, letter_spacing: 2.0 }) { move t => .RoomCodeInput(move t) }
+            v.on_submit(.JoinRoom)
+            if s.room.error.len() > 0 {
+                v.text("rerr", s.room.error.clone(), native.Style { font_size: 13.0, color: ORANGE })
+            }
+            primary_button(mut v, "join", if s.room.loading { "Joining…" } else { "Join room" }, .JoinRoom, !s.room.loading)
+        }
+    }
+}
+
+priv fn room_adder(room: Room, video: Video) -> Option<RoomMember> {
+    if video.added_by_id is .Some(aid) {
+        for m in room.members {
+            if m.id == aid { return Option<RoomMember>.Some(m.clone()) }
+        }
+    }
+    Option<RoomMember>.None
+}
+
+priv fn member_avatar(mut v: native.View<Msg>, key: str, m: RoomMember, size: f32, ring: bool) {
+    let url = m.avatar()
+    if url.len() > 0 {
+        v.image(key, url, .Cover, native.Style { width: size, height: size, radius: size / 2.0, background: SURFACE, border_width: if ring { 2.0 } else { 0.0 }, border_color: native.rgb(0x161616) })
+    } else {
+        let bg = if m.is_owner { GREEN } else { native.rgb(0x444444) }
+        let fg = if m.is_owner { BLACK } else { WHITE }
+        v.col(key, native.Style { width: size, height: size, radius: size / 2.0, background: bg, align: .Center, justify: .Center, border_width: if ring { 2.0 } else { 0.0 }, border_color: native.rgb(0x161616) }) { v =>
+            v.text("i", initials(m.name.clone()), native.Style { font_size: size * 0.38, weight: .Bold, color: fg })
+        }
+    }
+}
+
+priv fn room_bottom_tile(key: str, icon_name: str, label: str, active: bool, move msg: Msg, mut v: native.View<Msg>) {
+    v.col(key, native.Style { flex: 1.0, background: native.rgb(0x262626), radius: 10.0, padding_y: 11.0, padding_x: 8.0, align: .Center, gap: 4.0, press_opacity: 0.75 }) { v =>
+        v.on_press(msg.clone())
+        icon(mut v, "i", icon_name, 20.0, if active { GREEN } else { WHITE })
+        v.lines("l", label, 1, native.Style { font_size: 11.5, weight: .Bold, color: if active { GREEN } else { WHITE } })
+    }
+}
+
+pub fn room_screen(s: State, mut v: native.View<Msg>) {
+    let top = v.env.top
+    let bottom = v.env.bottom
+    if s.room.room is .None {
+        v.col("room_empty", native.Style { flex: 1.0, background: native.rgb(0x161616), align: .Center, justify: .Center }) { v =>
+            empty_state(mut v, "e", "No active room", "Start or join a Listening Room from Search.")
+        }
+        return
+    }
+    let room = s.room.room.clone().unwrap_or(Room {})
+    let is_owner = if s.user is .Some(u) { u.id == room.owner_id } else { false }
+    let can_clear = is_owner && room.queue.len() > room.current_index + 1
+    let can_edit = room.queue.len() > 0 && (is_owner || room.is_shared)
+    let owner_label = if room.owner_name.len() > 0 { room.owner_name.clone() } else { "Listener" }
+    let buffering = s.player.loading
+    let cur_title = if room.title.len() > 0 { room.title.clone() } else { "Listening Room" }
+    let subtitle = if room.queue.len() == 0 {
+        "Shared queue • No songs yet"
+    } else if buffering {
+        "Loading song..."
+    } else if room.is_shared {
+        "Shared • Playing $cur_title"
+    } else {
+        "Playing $cur_title"
+    }
+    let danger = native.rgb(0xFF5252)
+    v.col("room_root", native.Style { flex: 1.0, background: native.rgb(0x161616) }) { v =>
+        v.col("room_handle", native.Style { align: .Center, padding_top: top + 10.0, padding_bottom: 2.0, press_opacity: 0.7 }) { v =>
+            v.on_press(.CloseRoomScreen)
+            v.space("bar", native.Style { width: 36.0, height: 4.0, radius: 2.0, background: gray(0.24) })
+        }
+        v.col("room_head", native.Style { padding_left: 18.0, padding_right: 18.0, padding_top: 12.0, padding_bottom: 8.0, gap: 12.0 }) { v =>
+            v.lines("room_title", "${owner_label}'s Room", 1, native.Style { font_size: 20.0, weight: .Heavy, color: WHITE })
+            v.row("room_meta", native.Style { dir: .Row, align: .Center }) { v =>
+                v.row("invite_btn", native.Style { dir: .Row, align: .Center, justify: .Center, width: 34.0, height: 34.0, radius: 17.0, background: native.rgb(0x2C2C2C), press_opacity: 0.7 }) { v =>
+                    v.on_press(.OpenRoomInvite)
+                    icon(mut v, "i", "plus", 20.0, WHITE)
+                }
+                v.space("gap1", native.Style { width: 8.0 })
+                v.col("members_wrap", native.Style { flex: 1.0, height: 34.0 }) { v =>
+                    v.stack("members") { v =>
+                        let n = if room.members.len() > 4 { 4u64 } else { room.members.len() }
+                        let mi = 0u64
+                        while mi < n {
+                            let m = room.members[mi].clone()
+                            let left = mi.to_f32() * 24.0
+                            v.col("ms_$mi", native.Style { position: .Absolute, left, top: 1.0 }) { v =>
+                                member_avatar(mut v, "av", m, 32.0, true)
+                            }
+                            mi += 1
+                        }
+                        if room.members.len() > 1 {
+                            let left = (n.to_f32() - 1.0) * 24.0 + 38.0
+                            v.col("mcount", native.Style { position: .Absolute, left, top: 9.0 }) { v =>
+                                v.text("t", "${room.members.len()}/${room.max_members}", native.Style { font_size: 12.0, weight: .Bold, color: MUTED })
+                            }
+                        }
+                    }
+                }
+                if is_owner {
+                    v.col("settings_btn", native.Style { width: 34.0, height: 34.0, radius: 17.0, align: .Center, justify: .Center, background: if room.is_shared { GREEN.fade(0.18) } else { native.rgb(0x2C2C2C) }, press_opacity: 0.7 }) { v =>
+                        v.on_press(.OpenRoomSettings)
+                        icon(mut v, "i", "settings", 19.0, if room.is_shared { GREEN } else { WHITE })
+                    }
+                    v.space("gap2", native.Style { width: 8.0 })
+                }
+                v.col("leave_pill", native.Style { padding_x: 16.0, padding_y: 8.0, radius: 16.0, background: native.rgb(0x2A2A2A), press_opacity: 0.7 }) { v =>
+                    v.on_press(.LeaveRoom)
+                    v.text("t", if is_owner { "End" } else { "Leave" }, native.Style { font_size: 13.0, weight: .Heavy, color: danger })
+                }
+            }
+        }
+        v.space("room_div", native.Style { height: 1.0, background: native.rgb(0x282828) })
+        v.row("queue_head", native.Style { dir: .Row, align: .Center, padding_left: 18.0, padding_right: 18.0, padding_top: 14.0, padding_bottom: 10.0 }) { v =>
+            v.col("qh_meta", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                v.text("qt", "Queue", native.Style { font_size: 16.0, weight: .Heavy, color: WHITE })
+                v.lines("qs", subtitle, 1, native.Style { font_size: 12.5, color: if buffering { GREEN } else { MUTED } })
+            }
+            if can_clear {
+                v.col("clear", native.Style { padding_x: 14.0, padding_y: 7.0, radius: 14.0, background: native.rgb(0x2A2A2A), press_opacity: 0.7 }) { v =>
+                    v.on_press(.RoomClearQueue)
+                    v.text("t", "Clear", native.Style { font_size: 12.5, weight: .Bold, color: danger })
+                }
+                v.space("gapc", native.Style { width: 8.0 })
+            }
+            if can_edit {
+                v.col("edit", native.Style { padding_x: 16.0, padding_y: 7.0, radius: 14.0, background: if s.room.edit_queue { GREEN.fade(0.2) } else { native.rgb(0x2A2A2A) }, press_opacity: 0.7 }) { v =>
+                    v.on_press(.RoomToggleEdit)
+                    v.text("t", if s.room.edit_queue { "Done" } else { "Edit" }, native.Style { font_size: 12.5, weight: .Bold, color: if s.room.edit_queue { GREEN } else { WHITE } })
+                }
+            }
+        }
+        if room.queue.len() == 0 {
+            v.col("queue_empty", native.Style { flex: 1.0, align: .Center, justify: .Center, padding_x: 32.0, gap: 6.0 }) { v =>
+                icon(mut v, "qi", "queue", 48.0, MUTED)
+                v.space("g1", native.Style { height: 6.0 })
+                v.text("et", "Start playing songs or add to queue", native.Style { font_size: 16.0, weight: .Heavy, color: WHITE, text_align: .Center })
+                v.lines("es", "Anyone in this shared room can add songs and manage their own picks.", 3, native.Style { font_size: 13.0, color: MUTED, text_align: .Center, line_height: 18.0 })
+                v.space("g2", native.Style { height: 10.0 })
+                v.row("add_empty", native.Style { dir: .Row, align: .Center, justify: .Center, height: 40.0, padding_x: 20.0, radius: 20.0, background: GREEN, gap: 6.0, press_opacity: 0.8 }) { v =>
+                    v.on_press(.OpenRoomAdd)
+                    icon(mut v, "i", "plus", 18.0, BLACK)
+                    v.text("l", "Add songs", native.Style { font_size: 14.0, weight: .Heavy, color: BLACK })
+                }
+            }
+        } else {
+            if is_owner || room.is_shared {
+                v.scroll("room_queue", native.Style { flex: 1.0 }) { v =>
+                    let qi = 0u64
+                    while qi < room.queue.len() {
+                        let video = room.queue[qi].clone()
+                        let is_current = qi == room.current_index
+                        let adder = room_adder(room.clone(), video.clone())
+                        let adder_name = if adder is .Some(m) { m.name.clone() } else { video.by_name() }
+                        let mine = if video.added_by_id is .Some(aid) { aid == s.room.member_id } else { false }
+                        let can_modify = is_owner || mine
+                        v.row("rq_$qi", native.Style { dir: .Row, align: .Center, height: 72.0, padding_left: 18.0, padding_right: 18.0, press_opacity: 0.75 }) { v =>
+                            if is_owner { v.on_press(.RoomPlayIndex(qi)) }
+                            artwork(mut v, "art", video.art(), 46.0, 4.0)
+                            v.col("m", native.Style { flex: 1.0, padding_left: 12.0, padding_right: 6.0, gap: 2.0 }) { v =>
+                                v.lines("t", video.title.clone(), 1, native.Style { font_size: 14.0, weight: .Bold, color: if is_current { GREEN } else { WHITE } })
+                                if room.is_shared && adder_name.len() > 0 {
+                                    v.row("sub", native.Style { dir: .Row, align: .Center, gap: 6.0 }) { v =>
+                                        if adder is .Some(m) {
+                                            member_avatar(mut v, "mini", m, 16.0, false)
+                                        }
+                                        v.lines("a", "${video.artist} • $adder_name", 1, native.Style { flex: 1.0, font_size: 12.0, color: MUTED })
+                                    }
+                                } else {
+                                    v.lines("a", video.artist.clone(), 1, native.Style { font_size: 12.0, color: MUTED })
+                                }
+                            }
+                            if s.room.edit_queue && can_modify && room.queue.len() > 1 {
+                                v.col("rm", native.Style { width: 34.0, height: 34.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+                                    v.on_press(.RoomRemove(qi))
+                                    icon(mut v, "i", "remove_circle", 22.0, danger)
+                                }
+                            } else if is_current {
+                                if is_owner {
+                                    v.col("pp", native.Style { width: 34.0, height: 34.0, radius: 17.0, align: .Center, justify: .Center, background: WHITE, press_opacity: 0.8 }) { v =>
+                                        v.on_press(.RoomTogglePlay)
+                                        icon(mut v, "i", if room.is_playing { "pause" } else { "play" }, 20.0, BLACK)
+                                    }
+                                } else {
+                                    icon(mut v, "eq", "equalizer", 20.0, GREEN)
+                                }
+                            }
+                            if is_owner {
+                                v.space("gapd", native.Style { width: 8.0 })
+                                icon(mut v, "dh", "drag_handle", 22.0, MUTED)
+                            }
+                        }
+                        qi += 1
+                    }
+                }
+            } else {
+                v.scroll("room_queue", native.Style { flex: 1.0 }) { v =>
+                    let qi = 0u64
+                    while qi < room.queue.len() {
+                        let video = room.queue[qi].clone()
+                        let is_current = qi == room.current_index
+                        v.row("rq_$qi", native.Style { dir: .Row, align: .Center, height: 72.0, padding_left: 18.0, padding_right: 18.0 }) { v =>
+                            artwork(mut v, "art", video.art(), 46.0, 4.0)
+                            v.col("m", native.Style { flex: 1.0, padding_left: 12.0, padding_right: 6.0, gap: 2.0 }) { v =>
+                                v.lines("t", video.title.clone(), 1, native.Style { font_size: 14.0, weight: .Bold, color: if is_current { GREEN } else { WHITE } })
+                                v.lines("a", video.artist.clone(), 1, native.Style { font_size: 12.0, color: MUTED })
+                            }
+                            if is_current { icon(mut v, "eq", "equalizer", 20.0, GREEN) }
+                        }
+                        qi += 1
+                    }
+                }
+            }
+        }
+        if is_owner {
+            v.row("room_bottom", native.Style { dir: .Row, gap: 10.0, padding_left: 16.0, padding_right: 16.0, padding_top: 8.0, padding_bottom: bottom + 14.0 }) { v =>
+                room_bottom_tile("b_shuffle", "shuffle", "Shuffle", s.player.shuffle, .ToggleShuffle, mut v)
+                room_bottom_tile("b_repeat", if s.player.repeat == "one" { "repeat_one" } else { "repeat" }, if s.player.repeat == "one" { "Repeat 1" } else { "Repeat" }, s.player.repeat != "off", .CycleRepeat, mut v)
+                room_bottom_tile("b_add", "add_circle", "Add songs", false, .OpenRoomAdd, mut v)
+            }
+        } else if room.is_shared {
+            v.row("room_bottom", native.Style { dir: .Row, padding_left: 16.0, padding_right: 16.0, padding_top: 8.0, padding_bottom: bottom + 14.0 }) { v =>
+                room_bottom_tile("b_add", "add_circle", "Add songs", false, .OpenRoomAdd, mut v)
+            }
+        }
+        toast_overlay(s, 18.0, mut v)
+    }
+}
+
+pub fn room_invite_sheet(s: State, mut v: native.View<Msg>) {
+    let code = if s.room.room is .Some(r) { r.code.clone() } else { "" }
+    v.col("invite_root", native.Style { flex: 1.0, background: native.rgb(0x1E1E1E), padding_left: 24.0, padding_right: 24.0, padding_top: 14.0, padding_bottom: 28.0 }) { v =>
+        v.row("top_row", native.Style { dir: .Row, align: .Center, justify: .Between, height: 32.0 }) { v =>
+            v.space("l", native.Style { width: 32.0 })
+            v.space("bar", native.Style { width: 36.0, height: 4.0, radius: 2.0, background: gray(0.24) })
+            v.col("x", native.Style { width: 32.0, height: 32.0, align: .Center, justify: .Center, press_opacity: 0.5 }) { v =>
+                v.on_press(.CloseRoomInvite)
+                icon(mut v, "i", "close", 20.0, MUTED)
+            }
+        }
+        v.text("title", "Invite friends to your Room", native.Style { font_size: 19.0, weight: .Heavy, color: WHITE, text_align: .Center, padding_top: 13.0 })
+        v.row("copy_wrap", native.Style { dir: .Row, align: .Center, justify: .Center, padding_top: 20.0 }) { v =>
+            v.row("copy_btn", native.Style { dir: .Row, align: .Center, gap: 8.0, padding_left: 24.0, padding_right: 24.0, padding_y: 13.0, radius: 22.0, background: GREEN, press_opacity: 0.8 }) { v =>
+                v.on_press(.CopyRoomCode)
+                icon(mut v, "i", "copy", 18.0, BLACK)
+                v.text("l", "Copy code · $code", native.Style { font_size: 14.5, weight: .Heavy, color: BLACK, letter_spacing: 0.6 })
+            }
+        }
+        if s.friends.friends.len() > 0 {
+            v.space("g1", native.Style { height: 22.0 })
+            v.space("div", native.Style { height: 1.0, background: gray(0.12) })
+            v.text("inv_h", "Invite friends", native.Style { font_size: 12.5, weight: .Bold, color: MUTED, padding_top: 14.0, padding_bottom: 8.0 })
+            if s.room.invite_error.len() > 0 {
+                v.text("err", s.room.invite_error.clone(), native.Style { font_size: 12.5, color: ORANGE, padding_bottom: 6.0 })
+            }
+            v.scroll("friends_scroll", native.Style { flex: 1.0 }) { v =>
+                for f in s.friends.friends {
+                    let fid = f.id.clone()
+                    let invited = false
+                    for x in s.room.invited { if x == fid { invited = true } }
+                    v.row("fr_$fid", native.Style { dir: .Row, align: .Center, gap: 12.0, padding_y: 7.0 }) { v =>
+                        avatar(mut v, "av", f.avatar(), f.name.clone(), 38.0)
+                        v.lines("n", f.name.clone(), 1, native.Style { flex: 1.0, font_size: 14.0, weight: .Bold, color: WHITE })
+                        v.col("act", native.Style { padding_x: 16.0, padding_y: 6.0, radius: 16.0, background: if invited { SURFACE } else { GREEN }, press_opacity: 0.75 }) { v =>
+                            if !invited { v.on_press(.RoomInvite(fid.clone())) }
+                            v.text("t", if invited { "Invited" } else { "Invite" }, native.Style { font_size: 12.0, weight: .Heavy, color: if invited { MUTED } else { BLACK } })
+                        }
+                    }
+                }
+            }
+        } else {
+            if s.friends.loading {
+                v.text("loading", "Loading friends…", native.Style { font_size: 13.0, color: MUTED, text_align: .Center, padding_top: 26.0 })
+            } else if s.friends.error.len() > 0 {
+                v.text("ferr", s.friends.error.clone(), native.Style { font_size: 13.0, color: ORANGE, text_align: .Center, padding_top: 26.0 })
+            } else {
+                v.text("nofriends", "Add friends to invite them to your room.", native.Style { font_size: 13.0, color: MUTED, text_align: .Center, padding_top: 26.0 })
+            }
+        }
+    }
+}
+
+pub fn room_settings_sheet(s: State, mut v: native.View<Msg>) {
+    let room = s.room.room.clone().unwrap_or(Room {})
+    let shared = room.is_shared
+    let has_current = room.queue.len() > 0
+    let smart_available = !shared && has_current
+    v.col("rsettings_root", native.Style { flex: 1.0, background: native.rgb(0x1E1E1E), padding_left: 18.0, padding_right: 18.0, padding_top: 12.0, padding_bottom: 22.0 }) { v =>
+        v.col("grab", native.Style { align: .Center, padding_bottom: 12.0 }) { v =>
+            v.space("bar", native.Style { width: 38.0, height: 4.0, radius: 2.0, background: native.rgb(0x4A4A4A) })
+        }
+        v.row("title_row", native.Style { dir: .Row, align: .Center, justify: .Between, padding_bottom: 12.0 }) { v =>
+            v.text("title", "Room settings", native.Style { font_size: 18.0, weight: .Heavy, color: WHITE })
+            v.col("x", native.Style { width: 32.0, height: 32.0, align: .Center, justify: .Center, press_opacity: 0.5 }) { v =>
+                v.on_press(.CloseRoomSettings)
+                icon(mut v, "i", "close", 20.0, MUTED)
+            }
+        }
+        v.row("shared_row", native.Style { dir: .Row, align: .Center, gap: 12.0, padding_y: 8.0, press_opacity: 0.75 }) { v =>
+            v.on_press(.SetRoomShared(!shared))
+            icon(mut v, "i", "people", 22.0, if shared { GREEN } else { MUTED })
+            v.col("m", native.Style { flex: 1.0, gap: 3.0 }) { v =>
+                v.text("t", "Shared Room Queue", native.Style { font_size: 15.0, weight: .Bold, color: WHITE })
+                v.lines("s", "Anyone in this room can add songs and manage their own tracks. Only the host controls playback.", 3, native.Style { font_size: 12.5, color: MUTED, line_height: 17.0 })
+            }
+            v.row("sw", native.Style { dir: .Row, align: .Center, width: 44.0, height: 26.0, radius: 13.0, padding: 3.0, justify: if shared { .End } else { .Start }, background: if shared { GREEN } else { gray(0.24) } }) { v =>
+                v.space("knob", native.Style { width: 20.0, height: 20.0, radius: 10.0, background: WHITE })
+            }
+        }
+        v.row("smart_row", native.Style { dir: .Row, align: .Center, gap: 12.0, padding_y: 8.0, press_opacity: if smart_available { 0.75 } else { 1.0 } }) { v =>
+            if smart_available { v.on_press(.SmartShuffleRoom) }
+            icon(mut v, "i", "auto_awesome", 22.0, if smart_available { GREEN } else { MUTED })
+            v.col("m", native.Style { flex: 1.0, gap: 3.0 }) { v =>
+                v.text("t", "Smart shuffle by current song", native.Style { font_size: 15.0, weight: .Bold, color: if smart_available { WHITE } else { MUTED } })
+                let sub = if shared {
+                    "Not available in Shared Room mode."
+                } else if !has_current {
+                    "Play a song first to generate recommendations."
+                } else {
+                    "Update room queue with songs like \"${room.queue[room.current_index].title}\"."
+                }
+                v.lines("s", sub, 2, native.Style { font_size: 12.5, color: MUTED, line_height: 17.0 })
+            }
+        }
+    }
+}
+
+pub fn room_add_sheet(s: State, mut v: native.View<Msg>) {
+    v.col("radd_root", native.Style { flex: 1.0, background: native.rgb(0x1E1E1E), padding_left: 16.0, padding_right: 16.0, padding_top: 14.0, padding_bottom: 16.0 }) { v =>
+        v.row("head", native.Style { dir: .Row, align: .Center, justify: .Between, padding_bottom: 12.0 }) { v =>
+            v.space("l", native.Style { width: 32.0 })
+            v.text("title", "Add song to room", native.Style { font_size: 17.0, weight: .Heavy, color: WHITE, text_align: .Center })
+            v.col("x", native.Style { width: 32.0, height: 32.0, align: .Center, justify: .Center, press_opacity: 0.5 }) { v =>
+                v.on_press(.CloseRoomAdd)
+                icon(mut v, "i", "close", 20.0, MUTED)
+            }
+        }
+        v.row("search_row", native.Style { dir: .Row, align: .Center, height: 48.0, radius: 8.0, background: native.rgb(0x282828), padding_left: 12.0, padding_right: 4.0, gap: 6.0 }) { v =>
+            v.field("rsearch", s.room.add_query.clone(), native.Field { placeholder: "Search songs...", placeholder_color: MUTED, keyboard: .Search, return_key: .Search, capitalize: .None, autocorrect: false, tint: GREEN }, native.Style { flex: 1.0, height: 44.0, font_size: 14.0, color: WHITE }) { move t => .RoomAddQuery(move t) }
+            v.on_submit(.RoomAddSearch)
+            v.col("go", native.Style { width: 38.0, height: 38.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+                v.on_press(.RoomAddSearch)
+                icon(mut v, "i", "search", 21.0, GREEN)
+            }
+        }
+        v.space("g", native.Style { height: 10.0 })
+        if s.room.add_loading {
+            v.col("skeleton", native.Style { gap: 8.0, padding_top: 4.0 }) { v =>
+                for si in 0..5 {
+                    v.row("sk_$si", native.Style { dir: .Row, align: .Center, gap: 12.0, height: 52.0 }) { v =>
+                        skeleton_box(mut v, "a", 44.0, 44.0, 4.0)
+                        v.col("l", native.Style { flex: 1.0, gap: 7.0 }) { v =>
+                            skeleton_box(mut v, "t", 180.0, 12.0, 4.0)
+                            skeleton_box(mut v, "s", 110.0, 10.0, 4.0)
+                        }
+                    }
+                }
+            }
+        } else if s.room.add_error.len() > 0 {
+            v.text("err", s.room.add_error.clone(), native.Style { font_size: 13.0, color: ORANGE, padding_top: 12.0, padding_bottom: 12.0 })
+        } else if s.room.add_results.len() == 0 {
+            v.text("hint", "Search for a song to add it to the room queue.", native.Style { font_size: 13.0, color: MUTED, text_align: .Center, padding_top: 26.0 })
+        } else {
+            v.scroll("radd_scroll", native.Style { flex: 1.0 }) { v =>
+                for track in s.room.add_results {
+                    let tv = track.clone()
+                    v.row("rr_${track.id}", native.Style { dir: .Row, align: .Center, gap: 12.0, padding_y: 5.0 }) { v =>
+                        artwork(mut v, "art", track.art(), 44.0, 4.0)
+                        v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                            v.lines("t", track.title.clone(), 1, native.Style { font_size: 13.5, weight: .Semibold, color: WHITE })
+                            v.lines("a", track.artist.clone(), 1, native.Style { font_size: 12.0, color: MUTED })
+                        }
+                        v.col("add", native.Style { width: 38.0, height: 38.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+                            v.on_press(.RoomAddTrack(tv.clone()))
+                            icon(mut v, "i", "add_circle", 24.0, GREEN)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,125 @@
+namespace app
+
+pub fn friends_screen(s: State, mut v: native.View<Msg>) {
+    if s.token.is_empty() {
+        v.col("friends_guest", native.Style { flex: 1.0, padding_x: 28.0, padding_top: 60.0, align: .Center, gap: 16.0 }) { v =>
+            v.col("ic", native.Style { width: 84.0, height: 84.0, radius: 42.0, align: .Center, justify: .Center, background: SURFACE }) { v =>
+                icon(mut v, "i", "people", 40.0, GREEN)
+            }
+            v.text("t", "Find your friends on Youtify", native.Style { font_size: 21.0, weight: .Heavy, color: WHITE, text_align: .Center })
+            v.text("s", "Create an account or log in to add friends, see what they're listening to, and start shared rooms.", native.Style { font_size: 13.5, color: MUTED, text_align: .Center, line_height: 20.0 })
+            v.col("login", native.Style { width_pct: 100.0, padding_top: 8.0 }) { v =>
+                primary_button(mut v, "auth", "Create account or log in", .OpenAuth, true)
+            }
+        }
+        return
+    }
+    let bottom = v.env.bottom
+    v.col("friends_root", native.Style { flex: 1.0, background: BLACK }) { v =>
+    v.scroll("friends_scroll", native.Style { flex: 1.0, background: BLACK, padding_bottom: 30.0 }) { v =>
+        v.col("friends_body", native.Style { padding_x: 16.0, padding_top: 12.0, gap: 8.0 }) { v =>
+            v.row("search", native.Style { dir: .Row, align: .Center, gap: 8.0, height: 46.0, padding_left: 12.0, padding_right: 6.0, radius: 10.0, background: SURFACE }) { v =>
+                icon(mut v, "i", "search", 19.0, MUTED)
+                v.field("fq", s.friends.query.clone(), native.Field { placeholder: "Find people by username", placeholder_color: MUTED, keyboard: .Search, return_key: .Search, capitalize: .None, autocorrect: false, tint: GREEN }, native.Style { flex: 1.0, height: 44.0, font_size: 14.0, color: WHITE }) { move t => .FriendQuery(move t) }
+                v.on_submit(.FriendSearch)
+                v.col("go", native.Style { width: 36.0, height: 36.0, radius: 8.0, align: .Center, justify: .Center, background: GREEN, press_opacity: 0.8 }) { v =>
+                    v.on_press(.FriendSearch)
+                    icon(mut v, "i", "arrow_forward", 18.0, BLACK)
+                }
+            }
+            if s.friends.error.len() > 0 {
+                v.text("ferr", s.friends.error.clone(), native.Style { font_size: 13.0, color: ORANGE, padding_y: 4.0 })
+            }
+            if s.friends.searching {
+                v.col("fspin", native.Style { padding_y: 10.0, align: .Center }) { v => v.spinner("sp", GREEN) }
+            }
+            if s.friends.results.len() > 0 {
+                v.text("rh", "Search results", native.Style { font_size: 15.0, weight: .Heavy, color: WHITE, padding_top: 8.0 })
+                for u in s.friends.results {
+                    let uid = u.id.clone()
+                    let name = u.name.clone()
+                    let av = u.avatar()
+                    let is_friend = false
+                    for fr in s.friends.friends { if fr.id == uid { is_friend = true } }
+                    v.row("fr_$uid", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_y: 8.0 }) { v =>
+                        v.col("av", native.Style { press_opacity: 0.6 }) { v =>
+                            v.on_press(.OpenProfile)
+                            v.col("x", native.Style { opacity: 0.0 }) { v => }
+                            avatar(mut v, "i", av.clone(), name.clone(), 44.0)
+                        }
+                        v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                            v.text("n", name.clone(), native.Style { font_size: 14.5, weight: .Bold, color: WHITE })
+                            v.text("u", "@${name.ascii_lower_str()}", native.Style { font_size: 12.0, color: MUTED })
+                        }
+                        if is_friend {
+                            v.text("f", "Friends", native.Style { font_size: 12.0, weight: .Bold, color: GREEN })
+                        } else {
+                            v.col("add", native.Style { padding_x: 12.0, padding_y: 7.0, radius: 8.0, background: GREEN, press_opacity: 0.8 }) { v =>
+                                v.on_press(.FriendRequest(uid.clone()))
+                                v.text("l", "Add", native.Style { font_size: 12.5, weight: .Bold, color: BLACK })
+                            }
+                        }
+                    }
+                }
+            }
+            if s.friends.incoming.len() > 0 {
+                v.text("ih", "Requests", native.Style { font_size: 15.0, weight: .Heavy, color: WHITE, padding_top: 10.0 })
+                for r in s.friends.incoming {
+                    let rid = r.id.clone()
+                    v.row("in_$rid", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_y: 8.0 }) { v =>
+                        avatar(mut v, "av", r.user.avatar(), r.user.name.clone(), 44.0)
+                        v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                            v.text("n", r.user.name.clone(), native.Style { font_size: 14.5, weight: .Bold, color: WHITE })
+                            v.text("s", "Wants to be friends", native.Style { font_size: 12.0, color: MUTED })
+                        }
+                        v.col("acc", native.Style { padding_x: 12.0, padding_y: 7.0, radius: 8.0, background: GREEN, press_opacity: 0.8 }) { v =>
+                            v.on_press(.FriendAccept(rid.clone()))
+                            v.text("l", "Accept", native.Style { font_size: 12.5, weight: .Bold, color: BLACK })
+                        }
+                    }
+                }
+            }
+            if s.friends.outgoing.len() > 0 {
+                v.text("oh", "Sent requests", native.Style { font_size: 15.0, weight: .Heavy, color: WHITE, padding_top: 10.0 })
+                for r in s.friends.outgoing {
+                    v.row("out_${r.id}", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_y: 8.0 }) { v =>
+                        avatar(mut v, "av", r.user.avatar(), r.user.name.clone(), 40.0)
+                        v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                            v.text("n", r.user.name.clone(), native.Style { font_size: 14.0, weight: .Bold, color: WHITE })
+                            v.text("s", "Pending", native.Style { font_size: 12.0, color: MUTED })
+                        }
+                    }
+                }
+            }
+            v.row("fh", native.Style { dir: .Row, align: .Center, justify: .Between, padding_top: 12.0, padding_bottom: 2.0 }) { v =>
+                v.text("t", "Your friends", native.Style { font_size: 17.0, weight: .Heavy, color: WHITE })
+                v.text("c", "${s.friends.friends.len()}", native.Style { font_size: 12.0, weight: .Bold, color: MUTED })
+            }
+            if s.friends.loading && s.friends.friends.len() == 0 {
+                spinner_box(mut v, "fl", GREEN)
+            } else if s.friends.friends.len() == 0 {
+                v.col("none", native.Style { padding_y: 26.0, align: .Center, gap: 6.0 }) { v =>
+                    v.text("t", "No friends yet", native.Style { font_size: 15.0, weight: .Bold, color: WHITE })
+                    v.text("s", "Search by username above to send a request.", native.Style { font_size: 12.5, color: MUTED })
+                }
+            } else {
+                for f in s.friends.friends {
+                    let fid = f.id.clone()
+                    v.row("friend_$fid", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_y: 8.0 }) { v =>
+                        avatar(mut v, "av", f.avatar(), f.name.clone(), 46.0)
+                        v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                            v.text("n", f.name.clone(), native.Style { font_size: 14.5, weight: .Bold, color: WHITE })
+                            v.text("u", "@${f.name.ascii_lower_str()}", native.Style { font_size: 12.0, color: MUTED })
+                        }
+                        v.col("rm", native.Style { width: 36.0, height: 36.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+                            v.on_press(.FriendRemove(fid.clone()))
+                            icon(mut v, "i", "close", 18.0, MUTED)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    toast_overlay(s, bottom + 24.0, mut v)
+    }
+}

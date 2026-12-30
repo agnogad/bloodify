@@ -1,0 +1,319 @@
+namespace app
+
+pub const AUTH_FIELD: native.Field = native.Field { placeholder_color: MUTED, return_key: .Done, capitalize: .None, autocorrect: false, tint: GREEN }
+pub const AUTH_FIELD_BOX: native.Style = native.Style { height: 50.0, padding_x: 14.0, radius: 8.0, background: native.rgb(0x333333), font_size: 15.0, color: WHITE }
+
+pub fn auth_screen(s: State, mut v: native.View<Msg>) {
+    let top = v.env.top
+    let bottom = v.env.bottom
+    let mode = s.auth.mode.clone()
+    v.col("auth_root", native.Style { flex: 1.0, background: BLACK, padding_top: top, padding_bottom: bottom + 16.0 }) { v =>
+        v.row("auth_top", native.Style { dir: .Row, align: .Center, height: 48.0, padding_left: 6.0, padding_right: 16.0 }) { v =>
+            v.col("back", native.Style { width: 40.0, height: 40.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+                v.on_press(if mode == "landing" { .CloseAuth } else { .AuthMode(if mode == "otp" || mode == "signup_details" || mode == "reset_password" { if mode == "otp" { "signup" } else if mode == "signup_details" { "signup" } else { "forgot" } } else { "landing" }) })
+                icon(mut v, "i", "arrow_back", 24.0, WHITE)
+            }
+            v.text("t", auth_title(mode), native.Style { flex: 1.0, font_size: 16.0, weight: .Heavy, color: WHITE, text_align: .Center })
+            v.space("sp", native.Style { width: 40.0 })
+        }
+        if mode == "landing" { auth_landing(s, mut v) }
+        else if mode == "signup" || mode == "forgot" || mode == "login" || mode == "signup_details" {
+            auth_form(s, mut v)
+        } else if mode == "otp" { auth_otp(s, mut v) }
+        else if mode == "reset_password" { auth_reset(s, mut v) }
+    }
+}
+
+priv fn auth_title(mode: str) -> str {
+    if mode == "signup" { "Create account" }
+    else if mode == "otp" { "Verify email" }
+    else if mode == "signup_details" { "Create a password" }
+    else if mode == "login" { "Log in" }
+    else if mode == "forgot" { "Reset password" }
+    else if mode == "reset_password" { "New password" }
+    else { "" }
+}
+
+priv fn auth_landing(s: State, mut v: native.View<Msg>) {
+    v.col("landing", native.Style { flex: 1.0, padding_x: 28.0, padding_top: 12.0, justify: .Between }) { v =>
+        v.col("hero", native.Style { flex: 1.0, align: .Center, justify: .Center, gap: 24.0 }) { v =>
+            v.col("logo", native.Style { width: 76.0, height: 76.0, radius: 20.0, align: .Center, justify: .Center, background: GREEN }) { v =>
+                icon(mut v, "i", "library", 42.0, BLACK)
+            }
+            v.text("headline", "Millions of songs.\nFree on Youtify.", native.Style { font_size: 30.0, weight: .Heavy, color: WHITE, text_align: .Center, line_height: 35.0, letter_spacing: -0.6 })
+        }
+        v.col("actions", native.Style { gap: 12.0, padding_bottom: 20.0 }) { v =>
+            primary_button(mut v, "signup", "Sign up free", .AuthMode("signup"), true)
+            ghost_button(mut v, "login", "Log in", .AuthMode("login"))
+            v.col("otp", native.Style { height: 44.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+                v.on_press(.AuthMode("signup"))
+                v.text("t", "Continue with email OTP", native.Style { font_size: 14.0, weight: .Bold, color: WHITE })
+            }
+        }
+    }
+}
+
+priv fn auth_error(s: State, mut v: native.View<Msg>) {
+    if s.auth.error.len() > 0 {
+        v.text("auth_err", s.auth.error.clone(), native.Style { font_size: 13.0, color: ORANGE, line_height: 18.0 })
+    }
+    if s.auth.loading {
+        v.row("auth_loading", native.Style { dir: .Row, align: .Center, gap: 8.0 }) { v =>
+            v.spinner("sp", GREEN)
+            v.text("l", "Please wait…", native.Style { font_size: 13.0, color: MUTED })
+        }
+    }
+}
+
+priv fn auth_form(s: State, mut v: native.View<Msg>) {
+    let mode = s.auth.mode.clone()
+    v.scroll("auth_scroll", native.Style { flex: 1.0 }) { v =>
+        v.col("form", native.Style { padding_x: 28.0, padding_top: 18.0, gap: 14.0 }) { v =>
+            if mode == "signup" || mode == "forgot" {
+                v.text("lbl", "What's your email?", native.Style { font_size: 22.0, weight: .Heavy, color: WHITE })
+                v.field("email", s.auth.email.clone(), native.Field { placeholder: "Email address", keyboard: .Email, ..AUTH_FIELD }, AUTH_FIELD_BOX) { move t => .AuthEmail(move t) }
+                if mode == "forgot" {
+                    v.text("hint", "We'll email you a 6-digit code to reset your password.", native.Style { font_size: 12.5, color: MUTED, line_height: 18.0 })
+                }
+                auth_error(s, mut v)
+                primary_button(mut v, "next", if s.auth.loading { "Sending code…" } else { "Next" }, .AuthSubmit, !s.auth.loading)
+            } else if mode == "signup_details" {
+                v.text("lbl", "What's your name?", native.Style { font_size: 22.0, weight: .Heavy, color: WHITE })
+                v.text("hint", "This appears on your profile. Letters, . and - only.", native.Style { font_size: 12.5, color: MUTED })
+                v.field("name", s.auth.name.clone(), native.Field { placeholder: "Display name", ..AUTH_FIELD }, AUTH_FIELD_BOX) { move t => .AuthName(move t) }
+                v.text("lbl2", "Create a password", native.Style { font_size: 16.0, weight: .Bold, color: WHITE, padding_top: 4.0 })
+                v.field("pass", s.auth.password.clone(), native.Field { placeholder: "At least 8 characters", secure: true, ..AUTH_FIELD }, AUTH_FIELD_BOX) { move t => .AuthPassword(move t) }
+                auth_error(s, mut v)
+                primary_button(mut v, "create", if s.auth.loading { "Creating account…" } else { "Create account" }, .AuthSubmit, !s.auth.loading)
+            } else {
+                v.text("lbl", "Log in", native.Style { font_size: 22.0, weight: .Heavy, color: WHITE })
+                v.text("hint", "Use your email and password, or get a one-time code.", native.Style { font_size: 12.5, color: MUTED })
+                v.field("email", s.auth.email.clone(), native.Field { placeholder: "Email address", keyboard: .Email, ..AUTH_FIELD }, AUTH_FIELD_BOX) { move t => .AuthEmail(move t) }
+                v.field("pass", s.auth.password.clone(), native.Field { placeholder: "Password", secure: true, ..AUTH_FIELD }, AUTH_FIELD_BOX) { move t => .AuthPassword(move t) }
+                auth_error(s, mut v)
+                primary_button(mut v, "login", if s.auth.loading { "Logging in…" } else { "Log in" }, .AuthSubmit, !s.auth.loading)
+                v.col("otp", native.Style { align: .Center, padding_y: 8.0 }) { v =>
+                    v.on_press(if s.auth.email.len() > 0 { .AuthOtpLogin } else { .AuthOtpLogin })
+                    v.text("t", "Log in with email OTP", native.Style { font_size: 14.0, weight: .Bold, color: WHITE })
+                }
+                v.col("forgot", native.Style { align: .Center, padding_y: 4.0 }) { v =>
+                    v.on_press(.AuthMode("forgot"))
+                    v.text("t", "Forgot password?", native.Style { font_size: 13.0, weight: .Semibold, color: MUTED })
+                }
+            }
+        }
+    }
+}
+
+priv fn auth_otp(s: State, mut v: native.View<Msg>) {
+    v.scroll("otp_scroll", native.Style { flex: 1.0 }) { v =>
+        v.col("otp_form", native.Style { padding_x: 28.0, padding_top: 22.0, gap: 14.0 }) { v =>
+            v.text("lbl", "Check your email", native.Style { font_size: 22.0, weight: .Heavy, color: WHITE })
+            v.text("hint", "We sent a 6-digit code to ${s.auth.pending_email}", native.Style { font_size: 13.0, color: MUTED, line_height: 19.0 })
+            if s.auth.dev_otp.len() > 0 && s.auth.dev_otp != "otp_sent" && s.auth.dev_otp != "otp_resent" {
+                v.row("dev", native.Style { dir: .Row, align: .Center, gap: 8.0, padding_x: 12.0, padding_y: 10.0, radius: 8.0, background: native.rgb(0x24352A) }) { v =>
+                    icon(mut v, "i", "check_circle", 17.0, GREEN)
+                    v.text("t", "Dev code: ${s.auth.dev_otp}", native.Style { flex: 1.0, font_size: 13.0, weight: .Bold, color: WHITE })
+                }
+            }
+            v.field("code", s.auth.code.clone(), native.Field { placeholder: "6-digit code", keyboard: .Number, ..AUTH_FIELD }, AUTH_FIELD_BOX) { move t => .AuthCode(move t) }
+            auth_error(s, mut v)
+            primary_button(mut v, "verify", if s.auth.loading { "Verifying…" } else { "Verify code" }, .AuthSubmit, !s.auth.loading)
+            v.col("resend", native.Style { align: .Center, padding_y: 8.0, press_opacity: 0.6 }) { v =>
+                v.on_press(.AuthResendOtp)
+                v.text("t", "Resend code", native.Style { font_size: 14.0, weight: .Bold, color: WHITE })
+            }
+        }
+    }
+}
+
+priv fn auth_reset(s: State, mut v: native.View<Msg>) {
+    v.scroll("reset_scroll", native.Style { flex: 1.0 }) { v =>
+        v.col("reset_form", native.Style { padding_x: 28.0, padding_top: 22.0, gap: 14.0 }) { v =>
+            v.text("lbl", "Choose a new password", native.Style { font_size: 22.0, weight: .Heavy, color: WHITE })
+            v.text("hint", "Use at least 8 characters.", native.Style { font_size: 13.0, color: MUTED })
+            v.field("pass", s.auth.password.clone(), native.Field { placeholder: "New password", secure: true, ..AUTH_FIELD }, AUTH_FIELD_BOX) { move t => .AuthPassword(move t) }
+            auth_error(s, mut v)
+            primary_button(mut v, "update", if s.auth.loading { "Updating…" } else { "Update password" }, .AuthSubmit, !s.auth.loading)
+        }
+    }
+}
+
+pub fn profile_screen(s: State, mut v: native.View<Msg>) {
+    let top = v.env.top
+    let bottom = v.env.bottom
+    v.col("profile_root", native.Style { flex: 1.0, background: BLACK, padding_top: top }) { v =>
+        v.row("p_head", native.Style { dir: .Row, align: .Center, height: 48.0, padding_x: 6.0 }) { v =>
+            v.col("back", native.Style { width: 40.0, height: 40.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+                v.on_press(.CloseProfile)
+                icon(mut v, "i", "arrow_back", 24.0, WHITE)
+            }
+            v.text("t", "Profile", native.Style { flex: 1.0, font_size: 16.0, weight: .Heavy, color: WHITE, text_align: .Center })
+            v.space("sp", native.Style { width: 40.0 })
+        }
+        v.scroll("profile_scroll", native.Style { flex: 1.0, padding_bottom: bottom + 24.0 }) { v =>
+            if s.user is .Some(u) {
+                v.col("body", native.Style { padding_x: 20.0, gap: 16.0 }) { v =>
+                    v.col("hero", native.Style { align: .Center, gap: 8.0, padding_top: 8.0 }) { v =>
+                        avatar(mut v, "av", u.avatar(), u.name.clone(), 96.0)
+                        v.text("name", u.name.clone(), native.Style { font_size: 24.0, weight: .Heavy, color: WHITE })
+                        v.text("user", "@${u.name.ascii_lower_str()}", native.Style { font_size: 13.0, color: MUTED })
+                        v.text("email", u.email.clone(), native.Style { font_size: 12.0, color: MUTED })
+                    }
+                    v.row("stats", native.Style { dir: .Row, gap: 12.0 }) { v =>
+                        v.col("liked", native.Style { flex: 1.0, padding: 14.0, radius: 10.0, background: native.rgb(0x181818), gap: 4.0 }) { v =>
+                            v.text("n", "${s.favorites.len()}", native.Style { font_size: 22.0, weight: .Heavy, color: WHITE })
+                            v.text("l", "Liked songs", native.Style { font_size: 12.0, color: MUTED })
+                        }
+                        v.col("pls", native.Style { flex: 1.0, padding: 14.0, radius: 10.0, background: native.rgb(0x181818), gap: 4.0 }) { v =>
+                            v.text("n", "${s.playlists.len()}", native.Style { font_size: 22.0, weight: .Heavy, color: WHITE })
+                            v.text("l", "Playlists", native.Style { font_size: 12.0, color: MUTED })
+                        }
+                    }
+                    v.col("edit", native.Style { gap: 10.0, padding: 14.0, radius: 10.0, background: native.rgb(0x181818) }) { v =>
+                        v.text("h", "Edit profile", native.Style { font_size: 15.0, weight: .Bold, color: WHITE })
+                        v.text("l1", "Display name", native.Style { font_size: 11.5, weight: .Bold, color: MUTED })
+                        v.field("pname", s.settings.edit_name.clone(), native.Field { placeholder: "Display name", placeholder_color: MUTED, capitalize: .None, return_key: .Done, autocorrect: false, tint: GREEN, max_length: 60 }, native.Style { height: 46.0, padding_x: 12.0, radius: 8.0, background: native.rgb(0x333333), font_size: 14.0, color: WHITE }) { move t => .ProfileNameInput(move t) }
+                        v.text("l2", "Profile photo link", native.Style { font_size: 11.5, weight: .Bold, color: MUTED })
+                        v.field("pavatar", s.settings.edit_avatar.clone(), native.Field { placeholder: "https://example.com/photo.jpg", placeholder_color: MUTED, keyboard: .Url, capitalize: .None, return_key: .Done, autocorrect: false, tint: GREEN }, native.Style { height: 46.0, padding_x: 12.0, radius: 8.0, background: native.rgb(0x333333), font_size: 14.0, color: WHITE }) { move t => .ProfileAvatarInput(move t) }
+                        primary_button(mut v, "save", "Save profile", .SaveProfile, true)
+                    }
+                    v.col("menu", native.Style { gap: 2.0 }) { v =>
+                        profile_row("taste", "tune", "Personalize your music", "Pick artists and topics you love", .CloseProfileThenTaste, mut v)
+                        profile_row("friends", "people", "Friends", "Find friends and share music", .CloseProfileThenFriends, mut v)
+                        profile_row("settings", "person", "Settings", "General, feedback and about", .CloseProfileThenSettings, mut v)
+                        v.row("logout", native.Style { dir: .Row, align: .Center, gap: 14.0, padding_x: 8.0, padding_y: 14.0, press_opacity: 0.6 }) { v =>
+                            v.on_press(.Logout)
+                            icon(mut v, "i", "logout", 22.0, RED)
+                            v.text("l", "Log out", native.Style { font_size: 15.0, weight: .Bold, color: RED })
+                        }
+                    }
+                }
+            } else {
+                v.col("guest", native.Style { padding_x: 24.0, padding_top: 80.0, align: .Center, gap: 16.0 }) { v =>
+                    v.col("av", native.Style { width: 96.0, height: 96.0, radius: 48.0, align: .Center, justify: .Center, background: native.rgb(0x333333) }) { v =>
+                        icon(mut v, "i", "person", 48.0, MUTED)
+                    }
+                    v.text("t", "You're listening as a guest", native.Style { font_size: 21.0, weight: .Heavy, color: WHITE, text_align: .Center })
+                    v.text("s", "Create an account or log in to sync liked songs, playlists and friends.", native.Style { font_size: 13.5, color: MUTED, text_align: .Center, line_height: 20.0 })
+                    v.col("btn", native.Style { width_pct: 100.0, padding_top: 8.0 }) { v =>
+                        primary_button(mut v, "login", "Create account or log in", .OpenAuth, true)
+                    }
+                }
+            }
+        }
+        toast_overlay(s, bottom + 24.0, mut v)
+    }
+}
+
+priv fn profile_row(key: str, ic: str, title_text: str, sub: str, move msg: Msg, mut v: native.View<Msg>) {
+    v.row(key, native.Style { dir: .Row, align: .Center, gap: 14.0, padding_x: 8.0, padding_y: 14.0, press_opacity: 0.6 }) { v =>
+        v.on_press(msg.clone())
+        icon(mut v, "i", ic.clone(), 22.0, WHITE)
+        v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+            v.text("t", title_text.clone(), native.Style { font_size: 15.0, weight: .Bold, color: WHITE })
+            v.text("s", sub.clone(), native.Style { font_size: 12.0, color: MUTED })
+        }
+        icon(mut v, "c", "chevron", 16.0, MUTED)
+    }
+}
+
+pub fn settings_screen(s: State, mut v: native.View<Msg>) {
+    let bottom = v.env.bottom
+    v.col("settings_root", native.Style { flex: 1.0, background: BLACK }) { v =>
+    v.scroll("settings_scroll", native.Style { flex: 1.0, background: BLACK, padding_bottom: bottom + 40.0 }) { v =>
+        v.col("set_body", native.Style { padding_x: 16.0, padding_top: 12.0, gap: 4.0 }) { v =>
+            settings_row(s, "account", "person", "Account", if s.user is .Some(u) { "Your profile · ${u.name}" } else { "Sign in to sync your library" }, .OpenProfile, mut v)
+            v.row("general", native.Style { dir: .Row, align: .Center, gap: 14.0, padding_x: 4.0, padding_y: 12.0, press_opacity: 0.6 }) { v =>
+                v.on_press(.SwipeDir(if s.settings.swipe_direction == "Right" { "Left" } else { "Right" }))
+                icon(mut v, "i", "sort", 24.0, WHITE)
+                v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                    v.text("t", "General", native.Style { font_size: 15.0, weight: .Semibold, color: WHITE })
+                    v.text("s", "Swipe to add to queue · ${s.settings.swipe_direction}", native.Style { font_size: 12.5, color: MUTED })
+                }
+                v.text("v", s.settings.swipe_direction.clone(), native.Style { font_size: 13.5, weight: .Semibold, color: GREEN })
+            }
+            settings_row(s, "taste", "tune", "Personalize your music", "Choose artists and topics you love", .OpenTaste, mut v)
+            settings_row(s, "friends", "people", "Friends", "Find friends and share music", .OpenFriends, mut v)
+            settings_row(s, "quality", "devices", "High quality audio", if s.settings.high_quality { "Best available stream on Wi-Fi and cellular" } else { "Data saver mode" }, .ToggleQuality, mut v)
+            settings_row(s, "feedback", "edit", "Send Feedback", "Report a bug or suggest a feature", .OpenFeedback, mut v)
+            v.col("about", native.Style { padding_x: 4.0, padding_y: 14.0, gap: 3.0 }) { v =>
+                v.text("t", "About", native.Style { font_size: 15.0, weight: .Semibold, color: WHITE })
+                v.text("s", "Youtify 1.0 · A native Blood remake", native.Style { font_size: 12.5, color: MUTED })
+            }
+        }
+    }
+    toast_overlay(s, bottom + 24.0, mut v)
+    }
+}
+
+priv fn settings_row(s: State, key: str, ic: str, title_text: str, sub: str, move msg: Msg, mut v: native.View<Msg>) {
+    v.row(key, native.Style { dir: .Row, align: .Center, gap: 14.0, padding_x: 4.0, padding_y: 12.0, press_opacity: 0.6 }) { v =>
+        v.on_press(msg.clone())
+        icon(mut v, "i", ic.clone(), 24.0, WHITE)
+        v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+            v.text("t", title_text.clone(), native.Style { font_size: 15.0, weight: .Semibold, color: WHITE })
+            v.text("s", sub.clone(), native.Style { font_size: 12.5, color: MUTED })
+        }
+        icon(mut v, "c", "chevron", 16.0, MUTED)
+    }
+}
+
+pub fn feedback_screen(s: State, mut v: native.View<Msg>) {
+    v.scroll("fb_scroll", native.Style { flex: 1.0, background: BLACK }) { v =>
+        v.col("fb_body", native.Style { padding_x: 20.0, padding_top: 16.0, gap: 14.0 }) { v =>
+            v.text("hint", "Tell us what you think or report an issue.", native.Style { font_size: 13.5, color: MUTED, line_height: 19.0 })
+            v.text("l1", "Email ID", native.Style { font_size: 12.0, weight: .Bold, color: MUTED })
+            v.field("fb_email", s.settings.feedback_email.clone(), native.Field { placeholder: "you@example.com", placeholder_color: MUTED, keyboard: .Email, capitalize: .None, autocorrect: false, tint: GREEN, return_key: .Next }, native.Style { height: 50.0, padding_x: 12.0, radius: 8.0, background: native.rgb(0x242424), border_width: 1.0, border_color: gray(0.18), font_size: 14.0, color: WHITE }) { move t => .FeedbackEmail(move t) }
+            v.text("l2", "Message", native.Style { font_size: 12.0, weight: .Bold, color: MUTED })
+            v.field("fb_msg", s.settings.feedback_message.clone(), native.Field { placeholder: "Your message", placeholder_color: MUTED, multiline: true, capitalize: .Sentences, tint: GREEN }, native.Style { height: 140.0, padding: 12.0, radius: 8.0, background: native.rgb(0x242424), border_width: 1.0, border_color: gray(0.18), font_size: 14.0, color: WHITE }) { move t => .FeedbackMessage(move t) }
+            primary_button(mut v, "send", "Send feedback", .SendFeedback, true)
+        }
+    }
+}
+
+pub fn taste_screen(s: State, mut v: native.View<Msg>) {
+    let step = s.settings.taste_step
+    let choices: Vec<str> = if step == 0 {
+        ["Taylor Swift", "The Weeknd", "Drake", "Billie Eilish", "Ed Sheeran", "Ariana Grande", "Kendrick Lamar", "Dua Lipa", "Coldplay", "Adele", "Arijit Singh", "Bad Bunny"]
+    } else {
+        ["Music stories", "Comedy", "News", "Culture", "Technology", "True crime", "Wellness", "Sports"]
+    }
+    let palette: Vec<native.Color> = [native.rgb(0x34545C), native.rgb(0x49365F), native.rgb(0x73434C), native.rgb(0x32583F), native.rgb(0x60502F), native.rgb(0x3C4A6A)]
+    v.col("taste_root", native.Style { flex: 1.0, background: BLACK }) { v =>
+        v.text("intro", if step == 0 { "Pick a few artists you love. We’ll use them to shape your music picks." } else { "Choose a few topics and we’ll find podcasts you might enjoy." }, native.Style { font_size: 14.0, color: MUTED, line_height: 21.0, padding_x: 20.0, padding_top: 18.0, padding_bottom: 12.0 })
+        v.scroll("taste_scroll", native.Style { flex: 1.0 }) { v =>
+            v.col("grid", native.Style { padding_x: 16.0, gap: 12.0 }) { v =>
+                let i = 0u64
+                while i < choices.len() {
+                    let rk = "tr${i / 2}"
+                    v.row(rk, native.Style { dir: .Row, gap: 12.0 }) { v =>
+                        taste_cell(s, choices, palette, i, "tc$i", mut v)
+                        if i + 1 < choices.len() { taste_cell(s, choices, palette, i + 1, "tc${i + 1}", mut v) }
+                        else { v.space("tempty", native.Style { flex: 1.0, height: 145.0 }) }
+                    }
+                    i += 2
+                }
+            }
+        }
+        v.col("footer", native.Style { padding_x: 20.0, padding_top: 8.0, padding_bottom: 22.0, align: .Center }) { v =>
+            v.col("taste_btn", native.Style { width: 140.0 }) { v =>
+                primary_button(mut v, "next", if step == 0 { "Continue" } else { "Done" }, .TasteNext, true)
+            }
+        }
+    }
+}
+
+priv fn taste_cell(s: State, choices: Vec<str>, palette: Vec<native.Color>, i: u64, key: str, mut v: native.View<Msg>) {
+    let label = choices[i].clone()
+    let selected = s.settings.taste_selected.contains(label.clone())
+    let c = palette[i % palette.len()]
+    v.col(key, native.Style { flex: 1.0, height: 145.0, radius: 7.0, background: c, gradient_to: native.rgb(0x171717), gradient_angle: 150.0, overflow: .Hidden, press_opacity: 0.8 }) { v =>
+        v.on_press(.TastePick(label.clone()))
+        v.col("check", native.Style { position: .Absolute, top: 9.0, right: 9.0 }) { v =>
+            icon(mut v, "i", if selected { "check_circle" } else { "circle" }, 22.0, if selected { GREEN } else { gray(0.7) })
+        }
+        v.space("sp", native.Style { flex: 1.0 })
+        v.lines("l", label.clone(), 2, native.Style { padding: 14.0, font_size: 16.0, weight: .Heavy, color: WHITE, line_height: 20.0 })
+    }
+}
