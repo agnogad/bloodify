@@ -2,16 +2,22 @@ namespace app
 
 pub const API_BASE: str = "https://youtify-server.vercel.app"
 
-pub const GREEN: native.Color = native.rgb(0x1ED760)
-pub const BLACK: native.Color = native.rgb(0x121212)
-pub const SURFACE: native.Color = native.rgb(0x242424)
-pub const FIELD_BG: native.Color = native.rgb(0x3E3E3E)
-pub const MUTED: native.Color = native.rgb(0xB3B3B3)
-pub const SHEET_BG: native.Color = native.rgb(0x282828)
-pub const WHITE: native.Color = native.rgb(0xFFFFFF)
-pub const RED: native.Color = native.rgb(0xE57373)
-pub const ORANGE: native.Color = native.rgb(0xFFB74D)
-pub const SEP: native.Color = native.rgb(0x2A2A2A)
+pub const GREEN: native.Color = native.rgb(0xCC0A16)
+pub const BLOOD_BRIGHT: native.Color = native.rgb(0xE50914)
+pub const BLOOD_DEEP: native.Color = native.rgb(0x6E050B)
+pub const BLOOD_CLOT: native.Color = native.rgb(0x380408)
+pub const BLOOD_GLOSS: native.Color = native.rgb(0xFF4545)
+pub const ON_ACCENT: native.Color = native.rgb(0xFFF5F6)
+pub const BLACK: native.Color = native.rgb(0x0A0405)
+pub const CARD_BG: native.Color = native.rgb(0x14070A)
+pub const SURFACE: native.Color = native.rgb(0x1B0A0E)
+pub const FIELD_BG: native.Color = native.rgb(0x2B1116)
+pub const MUTED: native.Color = native.rgb(0xB39398)
+pub const SHEET_BG: native.Color = native.rgb(0x1E0B0F)
+pub const WHITE: native.Color = native.rgb(0xF6EAEC)
+pub const RED: native.Color = native.rgb(0xFF4757)
+pub const ORANGE: native.Color = native.rgb(0xE57A44)
+pub const SEP: native.Color = native.rgb(0x36131A)
 
 @derive(Eq, std.Json)
 pub struct Video {
@@ -206,7 +212,58 @@ pub struct SearchResponse {
     albums: Vec<MusicAlbum> = []
     community_playlists: Vec<CommunityPlaylist> = []
     next_page_token: Option<str> = .None
+    next_offset: u64 = 0
     has_more: bool = false
+}
+
+@derive(Eq, std.Json)
+pub struct RelatedResponse {
+    @std.Json(rename_all: "camelCase") items: Vec<Video> = []
+}
+
+@derive(Eq, std.Json)
+pub struct PlayedResponse {
+    @std.Json(rename_all: "camelCase") played_count: u64 = 0
+}
+
+@derive(Eq, std.Json)
+pub struct ColorReply {
+    hex: u32 = 0
+}
+
+@derive(Eq, std.Json)
+pub struct RoomSseEvent {
+    event: str = ""
+    data: str = ""
+}
+
+@derive(Eq, std.Json)
+pub struct GithubAsset {
+    name: str = ""
+    browser_download_url: str = ""
+}
+
+@derive(Eq, std.Json)
+pub struct GithubRelease {
+    tag_name: str = ""
+    name: str = ""
+    html_url: str = ""
+    body: str = ""
+    assets: Vec<GithubAsset> = []
+}
+
+@derive(Eq, std.Json)
+pub struct ColorEntry {
+    url: str = ""
+    hex: u32 = 0
+}
+
+@derive(Eq, std.Json)
+pub struct IncomingRoomInvite {
+    code: str = ""
+    sender_name: str = ""
+    sender_avatar: str = ""
+    room_title: str = ""
 }
 
 @derive(Eq, std.Json)
@@ -387,10 +444,16 @@ pub fn initials(name: str) -> str {
     let clean = name.trim()
     if clean.len() == 0 { return "U" }
     let out = ""
-    out.push_byte(ascii_upper_byte(clean.byte(0)))
+    let b0 = clean.byte(0)
+    if b0 < 128 && b0 > 32 {
+        out.push_byte(ascii_upper_byte(b0))
+    } else {
+        return "U"
+    }
     for i in 0..clean.len() {
         if clean.byte(i) == ' ' && i + 1 < clean.len() {
-            out.push_byte(ascii_upper_byte(clean.byte(i + 1)))
+            let b1 = clean.byte(i + 1)
+            if b1 < 128 && b1 > 32 { out.push_byte(ascii_upper_byte(b1)) }
             break
         }
     }

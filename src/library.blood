@@ -75,7 +75,10 @@ pub fn library_screen(s: State, mut v: native.View<Msg>) {
                     for a in albs {
                         let aid = a.playlist_id.clone()
                         let label = a.title.clone()
-                        library_row(mut v, "row_al_$aid", label.clone(), "Playlist · ${a.artist}", a.art(), false, false, "", "", false, .OpenAlbum(a.clone()), .Noop)
+                        let unavail = s.is_playlist_unavailable(aid.clone())
+                        v.col("wrap_al_$aid", native.Style { opacity: if unavail { 0.45 } else { 1.0 } }) { v =>
+                            library_row(mut v, "row_al_$aid", label.clone(), if unavail { "Unavailable · ${a.artist}" } else { "Playlist · ${a.artist}" }, a.art(), false, false, "", "", false, .OpenAlbum(a.clone()), .Noop)
+                        }
                     }
                     if pls.len() == 0 && albs.len() == 0 {
                         v.col("lib_empty", native.Style { padding: 24.0 }) { v =>
@@ -90,11 +93,11 @@ pub fn library_screen(s: State, mut v: native.View<Msg>) {
 
 priv fn grid_cell(s: State, pls: Vec<UserPlaylist>, albs: Vec<MusicAlbum>, show_liked: bool, i: u64, key: str, mut v: native.View<Msg>) {
     let offset = if show_liked { 1u64 } else { 0u64 }
-    v.col(key, native.Style { flex: 1.0, padding: 6.0, radius: 8.0, background: native.rgb(0x181818), gap: 8.0, press_opacity: 0.75 }) { v =>
+    v.col(key, native.Style { flex: 1.0, padding: 6.0, radius: 8.0, background: CARD_BG, border_width: 1.0, border_color: SEP.fade(0.65), gap: 8.0, press_opacity: 0.8, press_scale: 0.96 }) { v =>
         if show_liked && i == 0 {
             v.on_press(.OpenLiked)
-            v.col("liked_art", native.Style { width_pct: 100.0, aspect: 1.0, radius: 6.0, align: .Center, justify: .Center, background: native.rgb(0x450AF5), gradient_to: native.rgb(0x9BB8F0), gradient_angle: 135.0 }) { v =>
-                icon(mut v, "h", "heart", 46.0, WHITE)
+            v.col("liked_art", native.Style { width_pct: 100.0, aspect: 1.0, radius: 6.0, align: .Center, justify: .Center, background: BLOOD_DEEP, gradient_to: BLOOD_BRIGHT, gradient_angle: 135.0 }) { v =>
+                icon(mut v, "h", "heart", 46.0, ON_ACCENT)
             }
             v.col("meta", native.Style { gap: 3.0 }) { v =>
                 v.lines("t", "Liked Songs", 1, native.Style { font_size: 13.0, weight: .Bold, color: WHITE })
@@ -108,8 +111,8 @@ priv fn grid_cell(s: State, pls: Vec<UserPlaylist>, albs: Vec<MusicAlbum>, show_
             let sub = "${if p.is_public { "Public" } else { "Private" }} · ${plural(p.tracks.len(), "song", "songs")}"
             v.on_press(.OpenUserPlaylist(p.id.clone()))
             v.on_long_press(.OpenPlaylistSettings(p.id.clone()))
-            v.stack("pic") { v =>
-                square_image(mut v, "art", p.art(), native.rgb(0x2D2D2D), 6.0)
+            v.col("pic", native.Style { width_pct: 100.0 }) { v =>
+                square_image(mut v, "art", p.art(), native.rgb(0x280E13), 6.0)
                 v.col("badge_wrap", native.Style { position: .Absolute, left: 6.0, top: 6.0 }) { v =>
                     if s.user is .Some(u) { avatar(mut v, "badge", u.avatar(), u.name.clone(), 20.0) }
                     else { avatar(mut v, "badge", "", "", 20.0) }
@@ -121,11 +124,14 @@ priv fn grid_cell(s: State, pls: Vec<UserPlaylist>, albs: Vec<MusicAlbum>, show_
             }
         } else {
             let a = albs[idx - pls.len()]
+            let unavail = s.is_playlist_unavailable(a.playlist_id.clone())
             v.on_press(.OpenAlbum(a.clone()))
-            square_image(mut v, "art", a.art(), native.rgb(0x2D2D2D), 6.0)
-            v.col("meta", native.Style { gap: 3.0 }) { v =>
-                v.lines("t", a.title.clone(), 1, native.Style { font_size: 13.0, weight: .Bold, color: WHITE })
-                v.lines("s", "Playlist · ${a.artist}", 1, native.Style { font_size: 11.0, color: MUTED })
+            v.col("al_inner", native.Style { opacity: if unavail { 0.45 } else { 1.0 }, gap: 8.0 }) { v =>
+                square_image(mut v, "art", a.art(), native.rgb(0x280E13), 6.0)
+                v.col("meta", native.Style { gap: 3.0 }) { v =>
+                    v.lines("t", a.title.clone(), 1, native.Style { font_size: 13.0, weight: .Bold, color: WHITE })
+                    v.lines("s", if unavail { "Unavailable" } else { "Playlist · ${a.artist}" }, 1, native.Style { font_size: 11.0, color: MUTED })
+                }
             }
         }
     }

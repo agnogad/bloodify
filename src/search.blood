@@ -1,7 +1,7 @@
 namespace app
 
 priv fn search_field(s: State, mut v: native.View<Msg>) {
-    let active = s.search.searched || s.search.query.len() > 0
+    let active = s.search.active || s.search.searched || s.search.input.len() > 0
     v.row("search_row", native.Style { dir: .Row, align: .Center, gap: 4.0, padding_left: if active { 6.0 } else { 16.0 }, padding_right: 16.0, padding_bottom: 8.0 }) { v =>
         if active {
             v.col("back", native.Style { width: 40.0, height: 44.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
@@ -9,9 +9,9 @@ priv fn search_field(s: State, mut v: native.View<Msg>) {
                 icon(mut v, "i", "arrow_back", 22.0, WHITE)
             }
         }
-        v.row("pill", native.Style { flex: 1.0, height: 48.0, dir: .Row, align: .Center, radius: 5.0, background: WHITE, padding_left: 10.0, padding_right: 4.0 }) { v =>
-            icon(mut v, "s", "search", 21.0, BLACK)
-            v.field("search_field", s.search.input.clone(), native.Field { placeholder: "What do you want to listen to?", placeholder_color: native.rgb(0x535353), keyboard: .Search, return_key: .Search, capitalize: .None, autocorrect: false, tint: BLACK }, native.Style { flex: 1.0, height: 44.0, padding_left: 8.0, font_size: 14.0, weight: .Semibold, color: BLACK }) { move t => .SearchInput(move t) }
+        v.row("pill", native.Style { flex: 1.0, height: 48.0, dir: .Row, align: .Center, radius: 6.0, background: WHITE, padding_left: 10.0, padding_right: 4.0 }) { v =>
+            icon(mut v, "s", "search", 21.0, BLOOD_DEEP)
+            v.field("search_field", s.search.input.clone(), native.Field { placeholder: "What do you want to listen to?", placeholder_color: native.rgb(0x6E4A50), keyboard: .Search, return_key: .Search, capitalize: .None, autocorrect: false, tint: GREEN }, native.Style { flex: 1.0, height: 44.0, padding_left: 8.0, font_size: 14.0, weight: .Semibold, color: BLACK }) { move t => .SearchInput(move t) }
             v.on_submit(.SearchSubmit)
             if s.search.input.len() > 0 {
                 v.col("clear", native.Style { width: 34.0, height: 34.0, align: .Center, justify: .Center, press_opacity: 0.5 }) { v =>
@@ -27,30 +27,17 @@ priv fn search_field(s: State, mut v: native.View<Msg>) {
     }
 }
 
-priv fn recent_body(s: State, mut v: native.View<Msg>) {
-    if s.search.recent.len() > 0 {
-        v.text("recent_h", "Recent searches", native.Style { font_size: 15.0, weight: .Heavy, color: WHITE, padding_left: 20.0, padding_right: 20.0, padding_top: 10.0, padding_bottom: 8.0 })
-        for q in s.search.recent {
-            let label = q.clone()
-            v.row("rq_${label}", native.Style { dir: .Row, align: .Center, gap: 12.0, padding_x: 20.0, padding_y: 10.0, press_opacity: 0.6 }) { v =>
-                v.on_press(.SearchRecent(label.clone()))
-                icon(mut v, "i", "search", 18.0, MUTED)
-                v.text("q", label.clone(), native.Style { flex: 1.0, font_size: 14.0, weight: .Semibold, color: WHITE })
-                icon(mut v, "a", "arrow_forward", 16.0, MUTED)
-            }
-        }
-        v.space("gap", native.Style { height: 8.0 })
-    }
-    v.text("browse_h", "Browse all", native.Style { font_size: 19.0, weight: .Heavy, color: WHITE, padding_left: 18.0, padding_right: 18.0, padding_top: 14.0, padding_bottom: 10.0 })
+priv fn idle_body(s: State, mut v: native.View<Msg>) {
+    v.text("browse_h", "Browse all", native.Style { font_size: 19.0, weight: .Heavy, color: WHITE, padding_left: 18.0, padding_right: 18.0, padding_top: 12.0, padding_bottom: 10.0 })
     let cats: Vec<(str, str, native.Color)> = [
-        ("Pop", "Pop hits and new releases", native.rgb(0xE13300))
-        ("Hip-Hop", "Fresh rap and trap", native.rgb(0xBA5A31))
-        ("Chill", "Relax and unwind", native.rgb(0x1E3264))
-        ("Workout", "Get your heart rate up", native.rgb(0x777777))
-        ("Party", "Tonight's playlist", native.rgb(0xE8115B))
-        ("R&B", "Smooth soul and grooves", native.rgb(0x8D67AB))
-        ("Indie", "New and emerging", native.rgb(0x608108))
-        ("Rock", "Classic and modern", native.rgb(0xE91429))
+        ("Pop", "Pop music", native.rgb(0x8F0B1F))
+        ("Hip-Hop", "Hip-Hop music", native.rgb(0x591128))
+        ("Rock", "Rock music", native.rgb(0xA61029))
+        ("Chill", "Chill music", native.rgb(0x470C17))
+        ("Workout", "Workout music", native.rgb(0x700A19))
+        ("Focus", "Focus music", native.rgb(0x3D0B18))
+        ("New releases", "New releases music", native.rgb(0x7E152B))
+        ("Throwbacks", "Throwbacks music", native.rgb(0x631914))
     ]
     v.col("cats", native.Style { padding_x: 16.0, gap: 10.0 }) { v =>
         let i = 0u64
@@ -63,28 +50,133 @@ priv fn recent_body(s: State, mut v: native.View<Msg>) {
                     let c2 = cats[i + 1]
                     browse_cat(c2, "cat_${c2.0}", mut v)
                 } else {
-                    v.space("cat_empty", native.Style { flex: 1.0, height: 88.0 })
+                    v.space("cat_empty", native.Style { flex: 1.0, height: 92.0 })
                 }
             }
             i += 2
         }
     }
+    if s.catalog.len() > 0 {
+        v.text("pop_h", "Popular music videos", native.Style { font_size: 19.0, weight: .Heavy, color: WHITE, padding_left: 18.0, padding_right: 18.0, padding_top: 20.0, padding_bottom: 8.0 })
+        let i = 0u64
+        while i < s.catalog.len() {
+            let video = s.catalog[i].clone()
+            let liked = s.is_favorite(video.id.clone())
+            let is_cur = s.is_playing_video(video.id.clone())
+            track_row_state(mut v, "pop_${video.id}", i, video.clone(), liked, true, is_cur, s.player.playing, false, .PlayCatalog(i), .OpenSongSheet(video.clone()), .ToggleFavorite(video.clone()))
+            i += 1
+        }
+    }
 }
 
 priv fn browse_cat(c: (str, str, native.Color), key: str, mut v: native.View<Msg>) {
-    v.col(key, native.Style { flex: 1.0, height: 88.0, radius: 6.0, padding: 12.0, background: c.2, overflow: .Hidden, press_opacity: 0.8 }) { v =>
-        v.on_press(.SearchRecent(c.0.clone()))
-        v.text("t", c.0.clone(), native.Style { font_size: 17.0, weight: .Heavy, color: WHITE })
-        v.space("sp", native.Style { flex: 1.0 })
-        icon(mut v, "i", "play", 20.0, WHITE)
+    v.col(key, native.Style { flex: 1.0, height: 92.0, radius: 6.0, padding: 12.0, background: c.2, gradient_to: native.rgb(0x1A0408), gradient_angle: 145.0, border_width: 1.0, border_color: BLOOD_DEEP.fade(0.55), overflow: .Hidden, press_opacity: 0.84, press_scale: 0.95 }) { v =>
+        v.on_press(.SearchRecent(c.1.clone()))
+        v.lines("t", c.0.clone(), 2, native.Style { font_size: 16.0, weight: .Heavy, color: WHITE, line_height: 20.0 })
+        v.col("splat", native.Style { position: .Absolute, right: -4.0, bottom: -4.0 }) { v =>
+            blood_splatter_accent(mut v, "sp", 60.0)
+        }
+        v.col("disc", native.Style { position: .Absolute, right: -10.0, bottom: -10.0, rotate: 25.0, opacity: 0.28 }) { v =>
+            icon(mut v, "i", "album", 58.0, WHITE)
+        }
+    }
+}
+
+priv fn active_empty_body(s: State, mut v: native.View<Msg>) {
+    let draft = s.search.input.trim().clone()
+    if draft.len() >= 2 && s.search.suggestions.len() > 0 {
+        v.col("suggestions", native.Style { padding_top: 4.0 }) { v =>
+            let i = 0u64
+            while i < s.search.suggestions.len() {
+                let sug = s.search.suggestions[i].clone()
+                v.row("sug_$i", native.Style { dir: .Row, align: .Center, gap: 12.0, padding_left: 18.0, padding_right: 10.0, padding_y: 11.0, press_opacity: 0.65 }) { v =>
+                    v.on_press(.SearchRecent(sug.clone()))
+                    icon(mut v, "i", "search", 19.0, MUTED)
+                    v.lines("q", sug.clone(), 1, native.Style { flex: 1.0, font_size: 14.5, weight: .Medium, color: WHITE })
+                    v.col("fill", native.Style { width: 36.0, height: 36.0, align: .Center, justify: .Center, press_opacity: 0.5 }) { v =>
+                        v.on_press(.SearchFill(sug.clone()))
+                        icon(mut v, "a", "north_west", 18.0, MUTED)
+                    }
+                }
+                i += 1
+            }
+        }
+        return
+    }
+    if s.search.recent.len() == 0 && s.search.recent_tracks.len() == 0 {
+        empty_state(mut v, "love", "Play what you love", "Search for artists, songs, albums, and playlists.")
+        return
+    }
+    if s.search.recent.len() > 0 {
+        v.row("recent_h", native.Style { dir: .Row, align: .Center, justify: .Between, padding_left: 18.0, padding_right: 12.0, padding_top: 10.0, padding_bottom: 6.0 }) { v =>
+            v.text("t", "Recent searches", native.Style { font_size: 16.0, weight: .Heavy, color: WHITE })
+            v.col("clr", native.Style { padding_x: 8.0, padding_y: 4.0, press_opacity: 0.6 }) { v =>
+                v.on_press(.SearchClearRecents)
+                v.text("l", "Clear", native.Style { font_size: 12.5, weight: .Bold, color: MUTED })
+            }
+        }
+        let lim = if s.search.recent_expanded || s.search.recent.len() <= 5 { s.search.recent.len() } else { 5u64 }
+        let i = 0u64
+        while i < lim {
+            let label = s.search.recent[i].clone()
+            v.row("rq_$i", native.Style { dir: .Row, align: .Center, gap: 12.0, padding_left: 18.0, padding_right: 8.0, padding_y: 8.0, press_opacity: 0.65 }) { v =>
+                v.on_press(.SearchRecent(label.clone()))
+                icon(mut v, "i", "search", 18.0, MUTED)
+                v.lines("q", label.clone(), 1, native.Style { flex: 1.0, font_size: 14.0, weight: .Semibold, color: WHITE })
+                v.col("rm", native.Style { width: 32.0, height: 32.0, align: .Center, justify: .Center, press_opacity: 0.5 }) { v =>
+                    v.on_press(.SearchRemoveRecent(label.clone()))
+                    icon(mut v, "x", "close", 17.0, MUTED)
+                }
+            }
+            i += 1
+        }
+        if s.search.recent.len() > 5 {
+            v.col("more_recents", native.Style { align: .Start, padding_left: 18.0, padding_y: 6.0, press_opacity: 0.6 }) { v =>
+                v.on_press(.SearchToggleMoreRecents)
+                v.text("l", if s.search.recent_expanded { "Show less" } else { "See more" }, native.Style { font_size: 13.0, weight: .Bold, color: MUTED })
+            }
+        }
+    }
+    if s.search.recent_tracks.len() > 0 {
+        v.row("rtracks_h", native.Style { dir: .Row, align: .Center, justify: .Between, padding_left: 18.0, padding_right: 12.0, padding_top: 14.0, padding_bottom: 6.0 }) { v =>
+            v.text("t", "Recents", native.Style { font_size: 16.0, weight: .Heavy, color: WHITE })
+            v.col("clr", native.Style { padding_x: 8.0, padding_y: 4.0, press_opacity: 0.6 }) { v =>
+                v.on_press(.SearchClearRecentTracks)
+                v.text("l", "Clear", native.Style { font_size: 12.5, weight: .Bold, color: MUTED })
+            }
+        }
+        let j = 0u64
+        while j < s.search.recent_tracks.len() {
+            let video = s.search.recent_tracks[j].clone()
+            let is_cur = s.is_playing_video(video.id.clone())
+            v.row("rt_${video.id}", native.Style { dir: .Row, align: .Center, gap: 12.0, padding_left: 18.0, padding_right: 8.0, padding_y: 6.0, press_opacity: 0.65 }) { v =>
+                v.on_press(.PlayRecentTrack(j))
+                v.col("art_box", native.Style { width: 46.0, height: 46.0, radius: 4.0, overflow: .Hidden }) { v =>
+                    artwork(mut v, "art", video.art(), 46.0, 4.0)
+                    if is_cur {
+                        v.col("eq_bg", native.Style { position: .Absolute, left: 0.0, right: 0.0, top: 0.0, bottom: 0.0, background: native.BLACK.fade(0.45), align: .Center, justify: .Center }) { v =>
+                            playing_bars(mut v, "bars", s.player.playing, 16.0, GREEN)
+                        }
+                    }
+                }
+                v.col("meta", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                    v.lines("t", video.title.clone(), 1, native.Style { font_size: 13.5, weight: if is_cur { .Heavy } else { .Semibold }, color: if is_cur { GREEN } else { WHITE } })
+                    v.lines("a", video.artist.clone(), 1, native.Style { font_size: 11.5, color: MUTED })
+                }
+                v.col("rm", native.Style { width: 32.0, height: 32.0, align: .Center, justify: .Center, press_opacity: 0.5 }) { v =>
+                    v.on_press(.SearchRemoveRecentTrack(video.id.clone()))
+                    icon(mut v, "x", "close", 17.0, MUTED)
+                }
+            }
+            j += 1
+        }
     }
 }
 
 priv fn results_body(s: State, mut v: native.View<Msg>) {
-    if s.search.loading {
-        for i in 0..6 {
+    if s.search.loading && s.search.results.len() == 0 {
+        for i in 0..8 {
             v.row("sk_$i", native.Style { dir: .Row, align: .Center, gap: 12.0, padding_x: 16.0, padding_y: 8.0 }) { v =>
-                skeleton_box(mut v, "n", 16.0, 12.0, 4.0)
                 skeleton_box(mut v, "a", 48.0, 48.0, 4.0)
                 v.col("lines", native.Style { flex: 1.0, gap: 8.0 }) { v =>
                     skeleton_box(mut v, "t", 170.0, 13.0, 4.0)
@@ -107,7 +199,8 @@ priv fn results_body(s: State, mut v: native.View<Msg>) {
     while i < first {
         let video = videos[i].clone()
         let liked = s.is_favorite(video.id.clone())
-        track_row(mut v, "res_${video.id}", i, video.clone(), liked, true, .PlaySearch(i), .OpenSongSheet(video.clone()), .ToggleFavorite(video.clone()))
+        let is_cur = s.is_playing_video(video.id.clone())
+        track_row_state(mut v, "res_${video.id}", i, video.clone(), liked, true, is_cur, s.player.playing, false, .PlaySearch(i), .OpenSongSheet(video.clone()), .ToggleFavorite(video.clone()))
         i += 1
     }
     let cards = search_cards(s)
@@ -115,7 +208,7 @@ priv fn results_body(s: State, mut v: native.View<Msg>) {
         v.row("pl_head", native.Style { dir: .Row, align: .Center, justify: .Between, padding_left: 18.0, padding_right: 14.0, padding_top: 14.0, padding_bottom: 10.0 }) { v =>
             v.text("t", "Playlists", native.Style { font_size: 16.0, weight: .Bold, color: WHITE })
             v.col("all", native.Style { padding_x: 8.0, padding_y: 4.0, press_opacity: 0.6 }) { v =>
-                v.on_press(.SeeAll("Search Playlists"))
+                v.on_press(.OpenAllSearchPlaylists)
                 v.text("a", "Show all", native.Style { font_size: 12.5, weight: .Bold, color: MUTED })
             }
         }
@@ -134,8 +227,16 @@ priv fn results_body(s: State, mut v: native.View<Msg>) {
         while j < videos.len() {
             let video = videos[j].clone()
             let liked = s.is_favorite(video.id.clone())
-            track_row(mut v, "res_${video.id}", j, video.clone(), liked, true, .PlaySearch(j), .OpenSongSheet(video.clone()), .ToggleFavorite(video.clone()))
+            let is_cur = s.is_playing_video(video.id.clone())
+            track_row_state(mut v, "res_${video.id}", j, video.clone(), liked, true, is_cur, s.player.playing, false, .PlaySearch(j), .OpenSongSheet(video.clone()), .ToggleFavorite(video.clone()))
             j += 1
+        }
+    }
+    if s.search.loading {
+        spinner_box(mut v, "more_spin", GREEN)
+    } else if s.search.has_more {
+        v.col("more_btn", native.Style { padding_x: 18.0, padding_y: 12.0 }) { v =>
+            ghost_button(mut v, "load_more", "Load more", .LoadMoreSearch)
         }
     }
 }
@@ -157,8 +258,9 @@ priv fn search_cards(s: State) -> Vec<(str, str, str, bool, Msg)> {
 
 pub fn search_screen(s: State, mut v: native.View<Msg>) {
     let top = v.env.top
+    let active = s.search.active || s.search.searched || s.search.input.len() > 0
+    let showing_results = s.search.searched && (s.search.loading || s.search.input.trim() == s.search.query)
     v.col("search_page", native.Style { flex: 1.0, background: BLACK, padding_top: top }) { v =>
-        let active = s.search.searched || s.search.query.len() > 0
         if !active {
             v.row("head", native.Style { dir: .Row, align: .Center, justify: .Between, padding_left: 20.0, padding_right: 16.0, padding_top: 16.0, padding_bottom: 14.0 }) { v =>
                 v.text("t", "Search", native.Style { font_size: 25.0, weight: .Heavy, color: WHITE })
@@ -173,7 +275,57 @@ pub fn search_screen(s: State, mut v: native.View<Msg>) {
         }
         search_field(s, mut v)
         v.scroll("search_scroll", native.Style { flex: 1.0, padding_bottom: 24.0 }) { v =>
-            if active { results_body(s, mut v) } else { recent_body(s, mut v) }
+            if !active {
+                idle_body(s, mut v)
+            } else if showing_results {
+                results_body(s, mut v)
+            } else {
+                active_empty_body(s, mut v)
+            }
+        }
+    }
+}
+
+pub fn search_all_playlists_screen(s: State, mut v: native.View<Msg>) {
+    let items: Vec<(str, str, str, bool, Msg)> = []
+    for c in s.search.all_community {
+        let cnt = plural(c.track_count, "song", "songs")
+        items.push((c.name.clone(), "By ${c.owner_name} · $cnt", c.art(), true, .OpenCommunity(c.clone())))
+    }
+    for a in s.search.all_albums {
+        items.push((a.title.clone(), "Playlist · ${a.artist}", a.art(), false, .OpenAlbum(a.clone())))
+    }
+    v.col("all_pl_root", native.Style { flex: 1.0, background: BLACK }) { v =>
+        v.scroll("all_pl_scroll", native.Style { flex: 1.0, padding_bottom: 28.0 }) { v =>
+            if s.search.all_loading && items.len() == 0 {
+                spinner_box(mut v, "spin", GREEN)
+            } else if items.len() == 0 {
+                empty_state(mut v, "empty", "No playlists found", "Try searching for another keyword.")
+            } else {
+                v.col("grid", native.Style { padding_x: 14.0, padding_top: 12.0, gap: 12.0 }) { v =>
+                    let i = 0u64
+                    while i < items.len() {
+                        v.row("pr_${i / 2}", native.Style { dir: .Row, gap: 12.0 }) { v =>
+                            let c1 = items[i]
+                            search_playlist_card(mut v, "pc_$i", c1.0.clone(), c1.1.clone(), c1.2.clone(), c1.3, c1.4.clone())
+                            if i + 1 < items.len() {
+                                let c2 = items[i + 1]
+                                search_playlist_card(mut v, "pc_${i + 1}", c2.0.clone(), c2.1.clone(), c2.2.clone(), c2.3, c2.4.clone())
+                            } else {
+                                v.space("fill", native.Style { flex: 1.0 })
+                            }
+                        }
+                        i += 2
+                    }
+                    if s.search.all_loading {
+                        spinner_box(mut v, "more_spin", GREEN)
+                    } else if s.search.all_has_more {
+                        v.col("more_btn", native.Style { padding_x: 4.0, padding_y: 8.0 }) { v =>
+                            ghost_button(mut v, "load_more", "Load more", .LoadMoreAllSearchPlaylists)
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -292,3 +292,360 @@ test "guest joins shared room by code and leave asks first" {
     assert t.app.state.room.room is .None
     assert t.app.state.toast == "Left the room"
 }
+
+test "collection find and sort filters and reorders tracks" {
+    let s = initial_state()
+    s.favorites = [
+        Video { id: "z1", title: "Zebra Song", artist: "Beta Band", duration: "3:10" },
+        Video { id: "a1", title: "Alpha Tune", artist: "Omega Duo", duration: "2:50" },
+        Video { id: "m1", title: "Middle Track", artist: "Alpha Artist", duration: "4:00" }
+    ]
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.tap("root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner/quick/qr0/c0")
+    let coll = "root_layer/nav/main/tabs/home/page/stack/collection/coll_scroll/coll_inner"
+    assert t.has("${coll}/hero/title")
+    // Sort by title A-Z
+    t.tap("${coll}/find_bar/sort")
+    assert t.has("root_layer/nav/sheet/coll_sort_sheet")
+    t.tap("root_layer/nav/sheet/coll_sort_sheet/sort_title_az")
+    assert !t.has("root_layer/nav/sheet")
+    assert t.app.state.coll.sort_mode == "title"
+    let vis = t.app.state.coll.visible_tracks()
+    assert vis[0].id == "a1"
+    assert vis[1].id == "m1"
+    assert vis[2].id == "z1"
+    // Filter hides hero and narrows rows
+    t.type_text("${coll}/find_bar/find_box/find", "omega")
+    assert !t.has("${coll}/hero")
+    assert t.has("${coll}/tracks/ct_a1")
+    assert !t.has("${coll}/tracks/ct_z1")
+    t.tap("${coll}/tracks/ct_a1")
+    assert t.app.state.player.current().unwrap_or(Video {}).id == "a1"
+}
+
+test "see all top mixes shows album grid" {
+    let t = native.Test.open<State, Msg>(initial_state(), draw, on)
+    t.tap("root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner/mixes/more")
+    let coll = "root_layer/nav/main/tabs/home/page/stack/collection/coll_scroll/coll_inner"
+    assert t.text("${coll}/coll_top/grid_title") == "Your top mixes"
+    assert t.has("${coll}/album_grid/ar_0/ac_0")
+    assert t.app.state.coll.albums.len() == 5
+}
+
+test "player smart shuffle, manual queue insert/clear, devices and artwork color" {
+    let s = initial_state()
+    let v1 = Video { id: "v1", title: "Track One", artist: "Artist A", duration: "3:00" }
+    let v2 = Video { id: "v2", title: "Track Two", artist: "Artist B", duration: "3:10" }
+    let v3 = Video { id: "v3", title: "Track Three", artist: "Artist C", duration: "3:20" }
+    let v4 = Video { id: "v4", title: "Manual Pick", artist: "Artist D", duration: "2:40" }
+    s.catalog = [v1.clone(), v2.clone(), v3.clone()]
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.tap("root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner/trend_v1")
+    // Artwork color extraction reply tints player
+    assert t.called("artwork", "dominant").contains("v1")
+    t.reply("artwork", 200, "{\"hex\":4599608}")
+    assert t.app.state.has_artwork_color(v1.art())
+    // Add a track to manual queue (inserted right after index 0, before v2)
+    t.tap("root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner/trend_v3/more")
+    t.tap("root_layer/nav/sheet/song_sheet/queue")
+    assert t.app.state.player.manual_count == 1
+    assert t.app.state.player.queue[1].id == "v3"
+    // Open PlayerScreen -> Listening on sheet -> Queue sheet -> Clear manual queue
+    t.tap("root_layer/nav/main/tabs/home/page/mini_wrap/mini_card/mini_row/tap")
+    assert t.has("root_layer/nav/main/player/player_root")
+    t.tap("root_layer/nav/main/player/player_root/bottom_bar/devices")
+    assert t.has("root_layer/nav/devices/devices_sheet")
+    assert t.text("root_layer/nav/devices/devices_sheet/this_dev/meta/n") == "This device"
+    t.tap("root_layer/nav/devices/devices_sheet/head/x")
+    assert !t.has("root_layer/nav/devices")
+    t.tap("root_layer/nav/main/player/player_root/bottom_bar/queue")
+    assert t.has("root_layer/nav/queue/queue_sheet/qh/clear")
+    assert t.text("root_layer/nav/queue/queue_sheet/queue_scroll/qi_1/meta/sub/mq") == "• In queue"
+    t.tap("root_layer/nav/queue/queue_sheet/qh/clear")
+    assert t.app.state.player.manual_count == 0
+    assert !t.has("root_layer/nav/queue/queue_sheet/qh/clear")
+    t.tap("root_layer/nav/queue/queue_sheet/qh/x")
+    // Cycle shuffle: off -> shuffle -> smart (fetches related) -> off
+    t.tap("root_layer/nav/main/player/player_root/controls/shuffle")
+    assert t.app.state.player.shuffle_mode == "shuffle"
+    t.tap("root_layer/nav/main/player/player_root/controls/shuffle")
+    assert t.app.state.player.shuffle_mode == "smart"
+    assert t.called("http", "fetch").contains("/youtube/related/v1")
+    t.reply("http", 200, "{\"items\":[{\"id\":\"r1\",\"title\":\"Related Gem\",\"artist\":\"Artist R\",\"duration\":\"3:30\"}]}")
+    assert t.app.state.player.queue.len() == 2
+    assert t.app.state.player.queue[1].id == "r1"
+    t.tap("root_layer/nav/main/player/player_root/controls/shuffle")
+    assert t.app.state.player.shuffle_mode == "off"
+    let _ = v4
+}
+
+test "search suggestions, show all playlists and recents" {
+    let t = native.Test.open<State, Msg>(initial_state(), draw, on)
+    t.open_tab("root_layer/nav/main/tabs/search")
+    // Idle search shows Browse all + Popular music videos
+    assert t.has("${SP}/search_scroll/cats/catrow0/cat_Pop")
+    assert t.has("${SP}/search_scroll/pop_h")
+    // Typing triggers debounced suggestions
+    t.type_text("${SP}/search_row/pill/search_field", "cold")
+    t.wait(300.0)
+    assert t.called("http", "fetch").contains("/youtube/suggest?q=cold")
+    t.reply("http", 200, "{\"suggestions\":[\"coldplay yellow\",\"coldplay viva la vida\"]}")
+    assert t.text("${SP}/search_scroll/suggestions/sug_0/q") == "coldplay yellow"
+    // Tapping suggestion searches immediately
+    t.tap("${SP}/search_scroll/suggestions/sug_0")
+    t.reply("http", 200, "{\"videos\":[{\"id\":\"y1\",\"title\":\"Yellow\",\"artist\":\"Coldplay\",\"duration\":\"4:29\"}],\"albums\":[{\"playlistId\":\"pl1\",\"title\":\"Coldplay Best\",\"artist\":\"Coldplay\",\"coverVideoId\":\"y1\"}],\"communityPlaylists\":[]}")
+    assert t.has("${SP}/search_scroll/pl_head/all")
+    // Show all playlists screen
+    t.tap("${SP}/search_scroll/pl_head/all")
+    assert t.has("root_layer/nav/main/tabs/search/page/stack/all_playlists")
+    assert t.called("http", "fetch").contains("/youtube/search/playlists")
+    t.reply("http", 200, "{\"communityPlaylists\":[],\"albums\":[{\"playlistId\":\"pl1\",\"title\":\"Coldplay Best\",\"artist\":\"Coldplay\",\"coverVideoId\":\"y1\"}],\"hasMore\":false}")
+    assert t.has("root_layer/nav/main/tabs/search/page/stack/all_playlists/all_pl_root/all_pl_scroll/grid/pr_0/pc_0")
+}
+
+test "friends tabs, add friend sheet, requests and shared room" {
+    let s = initial_state()
+    s.token = "tok"
+    s.user = .Some(AuthUser { id: "u1", email: "a@b.com", name: "Alex" })
+    s.friends.friends = [Friend { id: "u2", name: "Maya", friendship_id: "fr1" }]
+    s.friends.incoming = [FriendRequest { id: "req1", user: Friend { id: "u3", name: "Sam" } }]
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.tap("root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner/top/friends")
+    let fr = "root_layer/nav/friends/friends_root"
+    assert t.has("${fr}/shared_wrap/shared_btn")
+    assert t.text("${fr}/f_tabs/tab_friends/l") == "Friends (1)"
+    assert t.text("${fr}/f_tabs/tab_requests/l") == "Requests (1)"
+    // Add friend sheet
+    t.tap("${fr}/f_top/add_btn")
+    assert t.has("root_layer/nav/add_friend/add_friend_root")
+    t.type_text("root_layer/nav/add_friend/add_friend_root/search_row/fq", "nova")
+    t.tap("root_layer/nav/add_friend/add_friend_root/search_row/go")
+    // Reply to initial friends load then search
+    t.reply("http", 200, "{\"friends\":[{\"id\":\"u2\",\"name\":\"Maya\",\"friendshipId\":\"fr1\"}],\"incomingRequests\":[{\"id\":\"req1\",\"user\":{\"id\":\"u3\",\"name\":\"Sam\"}}],\"outgoingRequests\":[]}")
+    t.reply("http", 200, "{\"users\":[{\"id\":\"u4\",\"name\":\"Nova\",\"relationStatus\":\"none\"}]}")
+    assert t.text("root_layer/nav/add_friend/add_friend_root/res_card/m/n") == "Nova"
+    t.tap("root_layer/nav/add_friend/add_friend_root/res_card/add")
+    assert t.text("root_layer/nav/add_friend/add_friend_root/res_card/st/l") == "Requested"
+    t.tap("root_layer/nav/add_friend/add_friend_root/head/x")
+    // Switch to Requests tab and accept
+    t.tap("${fr}/f_tabs/tab_requests")
+    assert t.has("${fr}/friends_pull/friends_scroll/rlist/in_req1")
+    t.tap("${fr}/friends_pull/friends_scroll/rlist/in_req1/acc")
+    assert t.called("http", "fetch").contains("/friends/requests/req1/accept")
+    // Switch back to Friends tab and open Friend Info -> Remove confirm
+    t.tap("${fr}/f_tabs/tab_friends")
+    t.tap("${fr}/friends_pull/friends_scroll/flist/friend_u2")
+    assert t.has("root_layer/nav/friend_info/finfo_root")
+    t.tap("root_layer/nav/friend_info/finfo_root/remove")
+    assert t.app.state.confirm_title == "Remove friend?"
+    t.tap("root_layer/confirm_backdrop/confirm_card/acts/cancel")
+    assert !t.app.state.confirm_open
+}
+
+test "profile edit sheets, settings swipe picker, update check and auth OTP countdown" {
+    let s = initial_state()
+    s.token = "tok"
+    s.user = .Some(AuthUser { id: "u1", email: "a@b.com", name: "Alex", played_count: 14 })
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.tap("root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner/top/avatar")
+    let pr = "root_layer/nav/profile/profile_root/profile_scroll/grad_header"
+    assert t.text("${pr}/hero_row/meta/name") == "Alex"
+    // Open Edit profile sheet -> Edit display name
+    t.tap("${pr}/act_wrap/actions/edit_btn")
+    assert t.has("root_layer/nav/profile_edit/pedit_root")
+    t.tap("root_layer/nav/profile_edit/pedit_root/edit_name")
+    assert t.has("root_layer/nav/profile_edit/pedit_root/name_form/pname")
+    t.tap("root_layer/nav/profile_edit/pedit_root/name_form/acts/cw/cancel")
+    assert !t.has("root_layer/nav/profile_edit")
+    // Open Settings -> Swipe picker -> Both
+    t.tap("${pr}/act_wrap/actions/settings_btn")
+    let st = "root_layer/nav/settings/settings_root/settings_scroll/set_body"
+    t.tap("${st}/general")
+    assert t.has("root_layer/nav/swipe_sheet/swipe_sheet")
+    t.tap("root_layer/nav/swipe_sheet/swipe_sheet/sw_Both")
+    assert t.app.state.settings.swipe_direction == "Both"
+    assert !t.has("root_layer/nav/swipe_sheet")
+    // Check GitHub release update via About row
+    t.tap("${st}/about")
+    assert t.called("http", "fetch").contains("api.github.com/repos/Chetan-KK/youtify/releases/latest")
+    t.reply("http", 200, "{\"tag_name\":\"v2.0.0\",\"name\":\"v2.0.0\",\"html_url\":\"https://github.com/Chetan-KK/youtify/releases/tag/v2.0.0\",\"body\":\"New features\",\"assets\":[]}")
+    assert t.app.state.settings.update_available
+    assert t.has("root_layer/nav/update_sheet/update_sheet")
+    t.tap("root_layer/nav/update_sheet/update_sheet/later")
+    assert !t.has("root_layer/nav/update_sheet")
+}
+
+test "room reorder, smart shuffle and SSE ended event" {
+    let s = initial_state()
+    s.token = "tok"
+    s.user = .Some(AuthUser { id: "u1", email: "a@b.com", name: "Alex" })
+    s.room.room = .Some(Room {
+        code: "XYZ1234",
+        title: "Party",
+        owner_id: "u1",
+        owner_name: "Alex",
+        queue: [
+            Video { id: "v1", title: "One", artist: "A", duration: "3:00" },
+            Video { id: "v2", title: "Two", artist: "B", duration: "3:00" }
+        ],
+        current_index: 0,
+        is_playing: true,
+        is_shared: false,
+        members: [RoomMember { id: "u1", name: "Alex", is_owner: true }]
+    })
+    s.room.member_id = "u1"
+    s.room.show = true
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    // Edit mode shows reorder up button on track 1
+    t.tap("root_layer/nav/room/room_root/queue_head/edit")
+    assert t.has("root_layer/nav/room/room_root/room_queue/rq_1/up")
+    t.tap("root_layer/nav/room/room_root/room_queue/rq_1/up")
+    assert t.called("http", "fetch").contains("/rooms/XYZ1234/queue/reorder")
+    // Smart shuffle in room settings fetches related tracks
+    t.tap("root_layer/nav/room/room_root/room_head/room_meta/settings_btn")
+    t.tap("root_layer/nav/room_settings/rsettings_root/smart_row")
+    assert t.called("http", "fetch").contains("/youtube/related/v1")
+    // SSE ended event closes room cleanly
+    t.emit("room_sse", "https://youtify-server.vercel.app/rooms/XYZ1234/events?memberId=u1", "{\"event\":\"ended\",\"data\":\"{}\"}")
+    assert t.app.state.room.room is .None
+    assert !t.app.state.room.show
+    assert t.app.state.toast == "The room has ended"
+}
+
+test "auth OTP countdown, reset password validation and room deep link invite" {
+    let t = native.Test.open<State, Msg>(initial_state(), draw, on)
+    // Deep link to a room opens incoming invite sheet
+    t.open_link("bloodify://room/ab12cd3")
+    assert t.has("root_layer/nav/inc_invite/inc_invite_root")
+    assert t.text("root_layer/nav/inc_invite/inc_invite_root/code") == "Room ID: AB12CD3"
+    t.tap("root_layer/nav/inc_invite/inc_invite_root/acts/no_wrap/no")
+    assert !t.has("root_layer/nav/inc_invite")
+    // Auth flow: guest profile -> auth landing -> forgot password -> OTP countdown -> reset password mismatch
+    t.tap("root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner/top/avatar")
+    t.tap("root_layer/nav/profile/profile_root/profile_scroll/grad_header/act_wrap/login")
+    assert t.has("root_layer/nav/auth/auth_root/landing")
+    t.tap("root_layer/nav/auth/auth_root/landing/actions/login")
+    t.tap("root_layer/nav/auth/auth_root/auth_scroll/form/forgot")
+    t.type_text("root_layer/nav/auth/auth_root/auth_scroll/form/email", "alex@example.com")
+    t.tap("root_layer/nav/auth/auth_root/auth_scroll/form/next")
+    t.reply("http", 200, "{\"message\":\"otp_sent\",\"devOtp\":\"123456\"}")
+    assert t.app.state.auth.mode == "otp"
+    assert t.app.state.auth.resend_in == 30
+    t.wait(2100.0)
+    assert t.app.state.auth.resend_in <= 28
+    t.type_text("root_layer/nav/auth/auth_root/otp_scroll/otp_form/code", "123456")
+    t.tap("root_layer/nav/auth/auth_root/otp_scroll/otp_form/verify")
+    t.reply("http", 200, "{\"verificationToken\":\"vtok\"}")
+    assert t.app.state.auth.mode == "reset_password"
+    t.type_text("root_layer/nav/auth/auth_root/reset_scroll/reset_form/pass", "secret123")
+    t.type_text("root_layer/nav/auth/auth_root/reset_scroll/reset_form/confirm", "mismatch1")
+    t.tap("root_layer/nav/auth/auth_root/reset_scroll/reset_form/update")
+    assert t.app.state.auth.error == "Passwords do not match."
+}
+
+test "android search with playlists, library grid, duplicate IDs and Unicode names" {
+    let s = initial_state()
+    s.user = .Some(AuthUser { id: "u1", email: "tr@example.com", name: "Şeyma Öztürk" })
+    s.playlists = [UserPlaylist { id: "pl1", name: "Türkçe Pop", is_public: true, tracks: [Video { id: "v1", title: "Şımarık", artist: "Tarkan", duration: "3:55" }] }]
+    let android_env = native.Env { platform: .Android, dark: true, width: 412.0, height: 915.0 }
+    let t = native.Test.open_in<State, Msg>(s, android_env, draw, on)
+    // Open Search on Android, submit query with duplicate video IDs AND playlists (was crashing due to v.stack misuse!)
+    t.open_tab("root_layer/nav/main/tabs/search")
+    t.type_text("${SP}/search_row/pill/search_field", "despacito")
+    t.submit("${SP}/search_row/pill/search_field")
+    let payload = "{\"videos\":[{\"id\":\"d1\",\"title\":\"Despacito\",\"artist\":\"Luis Fonsi\",\"duration\":\"3:49\"},{\"id\":\"d1\",\"title\":\"Despacito Dup\",\"artist\":\"Luis Fonsi\",\"duration\":\"3:49\"}],\"albums\":[{\"playlistId\":\"pl_a\",\"title\":\"Latin Hits\",\"artist\":\"YouTube Music\",\"coverVideoId\":\"d1\"},{\"playlistId\":\"pl_a\",\"title\":\"Latin Hits Dup\",\"artist\":\"YouTube Music\",\"coverVideoId\":\"d1\"}],\"communityPlaylists\":[{\"id\":\"cp1\",\"name\":\"Summer\",\"ownerName\":\"Şeyma\",\"trackCount\":5,\"coverVideoId\":\"d1\"}]}"
+    t.reply("http", 200, payload)
+    // Verify deduplication and safe rendering of playlist cards
+    assert t.app.state.search.results.len() == 1
+    assert t.app.state.search.albums.len() == 1
+    assert t.has("${SP}/search_scroll/cards/sc_0")
+    assert t.has("${SP}/search_scroll/cards/sc_1")
+    // Play track and verify audio.load includes metadata
+    t.tap("${SP}/search_scroll/res_d1")
+    t.reply("audio", 200, "{\"url\":\"https://example.com/stream.m4a\",\"source\":\"youtube:IOS\",\"duration\":229.0}")
+    let load_call = t.called("audio", "load")
+    assert load_call.contains("example.com/stream.m4a")
+    assert load_call.contains("Despacito")
+    // Switch to Library -> Grid view (was also misusing v.stack!)
+    t.open_tab("root_layer/nav/main/tabs/library")
+    t.tap("${LP}/lib_head/grid")
+    assert t.app.state.library_grid
+    assert t.has("${LP}/lib_scroll/lib_grid/gr0/gc1")
+    // Short youtu.be link does not trap
+    t.open_link("youtu.be/kJQP7kiw5Fk?si=test")
+    assert t.app.state.player.current().unwrap_or(Video {}).id == "kJQP7kiw5Fk"
+}
+
+test "native youtube:// audio service playback and lock-screen media actions" {
+    let s = initial_state()
+    s.catalog = [
+        Video { id: "JJPlzNajdUs", title: "Sımarık", artist: "Tarkan", duration: "3:55" },
+        Video { id: "J7p4bzqLvCw", title: "Blinding Lights", artist: "The Weeknd", duration: "3:20" },
+    ]
+    let android_env = native.Env { platform: .Android, dark: true, width: 412.0, height: 915.0 }
+    let t = native.Test.open_in<State, Msg>(s, android_env, draw, on)
+    t.tap("root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner/trend_JJPlzNajdUs")
+    assert t.called("audio", "resolve").contains("JJPlzNajdUs")
+    t.reply("audio", 200, "{\"url\":\"youtube://JJPlzNajdUs\",\"source\":\"youtube:native\",\"duration\":235.0}")
+    let load_args = t.called("audio", "load")
+    assert load_args.contains("youtube://JJPlzNajdUs")
+    assert load_args.contains("Sımarık")
+    // Simulate playing state from BloodifyAudioService
+    t.emit("audio", "state", "{\"playing\":true,\"position\":15.0,\"duration\":235.0,\"ended\":false,\"loading\":false,\"error\":\"\"}")
+    assert t.app.state.player.playing
+    assert !t.app.state.player.loading
+    assert t.app.state.player.position == 15.0
+    // Lock-screen pause & next controls
+    t.emit("audio", "action", "pause")
+    assert !t.app.state.player.playing
+    // Mini-player resume -> pause -> resume cycle stays rock-solid
+    t.tap("root_layer/nav/main/tabs/home/page/mini_wrap/mini_card/mini_row/toggle")
+    assert t.app.state.player.playing
+    assert t.called("audio", "play").len() > 0
+    t.tap("root_layer/nav/main/tabs/home/page/mini_wrap/mini_card/mini_row/toggle")
+    assert !t.app.state.player.playing
+    assert t.called("audio", "pause").len() > 0
+    t.tap("root_layer/nav/main/tabs/home/page/mini_wrap/mini_card/mini_row/toggle")
+    assert t.app.state.player.playing
+    // Open full-screen player and smoothly collapse with top-left down button
+    t.tap("root_layer/nav/main/tabs/home/page/mini_wrap/mini_card/mini_row/tap")
+    assert t.app.state.player.show
+    assert !t.app.state.player.closing
+    t.tap("root_layer/nav/main/player/player_root/drag_head/p_top/down")
+    assert t.app.state.player.closing
+    t.wait(300.0)
+    assert !t.app.state.player.show
+    assert !t.app.state.player.closing
+    t.emit("audio", "action", "next")
+    assert t.app.state.player.current().unwrap_or(Video {}).id == "J7p4bzqLvCw"
+}
+
+test "restored paused track resumes cleanly from mini-player" {
+    let s = initial_state()
+    s.player.queue = [Video { id: "v_rest", title: "Restored Song", artist: "Artist", duration: "4:00" }]
+    s.player.index = 0
+    s.player.position = 42.0
+    s.player.duration = 240.0
+    s.player.playing = false
+    s.player.audio_url = ""
+    let android_env = native.Env { platform: .Android, dark: true, width: 412.0, height: 915.0 }
+    let t = native.Test.open_in<State, Msg>(s, android_env, draw, on)
+    // Restored paused track must NOT auto-resolve before Play is tapped
+    assert t.called("audio", "resolve").len() == 0
+    // Tap Play on mini-player -> must resolve & load with autoplay=true and start_sec=42.0
+    t.tap("root_layer/nav/main/tabs/home/page/mini_wrap/mini_card/mini_row/toggle")
+    assert t.app.state.player.playing
+    assert t.called("audio", "resolve").contains("v_rest")
+    t.reply("audio", 200, "{\"url\":\"youtube://v_rest\",\"source\":\"youtube:native\",\"duration\":240.0}")
+    let load_args = t.called("audio", "load")
+    assert load_args.contains("youtube://v_rest")
+    assert load_args.contains("true")
+    assert load_args.contains("42")
+    // Now pause and resume again cleanly
+    t.tap("root_layer/nav/main/tabs/home/page/mini_wrap/mini_card/mini_row/toggle")
+    assert !t.app.state.player.playing
+    assert t.called("audio", "pause").len() > 0
+    t.tap("root_layer/nav/main/tabs/home/page/mini_wrap/mini_card/mini_row/toggle")
+    assert t.app.state.player.playing
+    assert t.called("audio", "play").len() > 0
+}

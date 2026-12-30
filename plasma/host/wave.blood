@@ -1,0 +1,28 @@
+namespace bn_host
+
+@export("bn_wave")
+pub fn wave(mut field: [f32], x: f32, pull: f32) -> u32 {
+    let count = field.len / 2
+    if count < 3 { return 0 }
+    advance(mut field, count, x, pull)
+    advance(mut field, count, x, pull)
+    if x >= 0.0 { return 1 }
+    for i in 0..count {
+        let v = field[count + i]
+        if field[i] > 0.05 || field[i] < -0.05 || v > 0.003 || v < -0.003 { return 1 }
+    }
+    for i in 0..count * 2 { field[i] = 0.0 }
+    0
+}
+
+priv fn advance(mut field: [f32], count: u64, x: f32, pull: f32) {
+    for i in 0..count {
+        let l = if i == 0 { 1 } else { i - 1 }
+        let r = if i + 1 == count { count - 2 } else { i + 1 }
+        let gap = i.to_f32() - x
+        let ripple = (field[l] + field[r] - 2.0 * field[i]) * 0.42
+        let force = if x < 0.0 { 0.0 } else { (pull - field[i]) * 0.08 / (1.0 + gap * gap * 0.08) }
+        field[count + i] = (field[count + i] + ripple + force - field[i] * 0.006) * 0.975
+    }
+    for i in 0..count { field[i] += field[i + count] }
+}

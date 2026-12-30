@@ -1,0 +1,50 @@
+namespace native
+
+@derive(Copy, Eq, std.Json)
+pub struct SharedElement {
+    pub expanded: bool = false
+    hand: Hand = Hand {}
+}
+
+@derive(Copy, Eq)
+pub struct SharedFrame {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub width: f32
+    pub height: f32
+    pub radius: f32 = 0.0
+}
+
+pub fn SharedFrame.toward(a: SharedFrame, b: SharedFrame, progress: f32) -> SharedFrame {
+    let p = std.num.clamp(progress, 0.0, 1.0)
+    SharedFrame {
+        x: a.x + (b.x - a.x) * p
+        y: a.y + (b.y - a.y) * p
+        width: a.width + (b.width - a.width) * p
+        height: a.height + (b.height - a.height) * p
+        radius: a.radius + (b.radius - a.radius) * p
+    }
+}
+
+pub fn SharedElement.toggle(mut e: SharedElement) {
+    e.expanded = !e.expanded
+    e.hand = Hand {}
+}
+
+pub fn SharedElement.drag(mut e: SharedElement, d: Drag, displayed: f32, dx: f32, dy: f32) {
+    let span = dx * dx + dy * dy
+    if d.phase is .Cancel || span < 1.0 {
+        e.hand = Hand {}
+        return
+    }
+    let from = if d.phase is .Start || !e.hand.held { displayed } else { e.hand.from }
+    let at = std.num.clamp(from + (d.x * dx + d.y * dy) / span, 0.0, 1.0)
+    let speed = std.num.clamp((d.speed_x * dx + d.speed_y * dy) / span, -6.0, 6.0)
+    e.hand = Hand { from, at, speed, held: d.held() }
+    if d.phase is .Lift { e.expanded = at + speed * 0.12 >= 0.5 }
+}
+
+pub fn View.shared<Msg>(mut v: View<Msg>, key: str, element: SharedElement, motion: Motion) -> f32 {
+    let target: f32 = if element.expanded { 1.0 } else { 0.0 }
+    std.num.clamp(v.spring_held(key, element.hand, target, motion), 0.0, 1.0)
+}

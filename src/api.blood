@@ -67,9 +67,21 @@ pub fn close_sheet(mut s: State) {
     s.sheet = ""
     s.sheet_video = .None
     s.sheet_playlist = .None
+    s.sheet_from_player = false
     s.sheet_error = ""
     s.sheet_loading = false
     s.sheet_preview_tracks = []
+    s.sheet_preview_cover = ""
+}
+
+pub fn valid_display_name(name: str) -> bool {
+    if name.len() < 2 || name.len() > 60 { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        let ok = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 46 || b == 45
+        if !ok { return false }
+    }
+    true
 }
 
 pub fn extract_param(url: str, key: str) -> str {
@@ -104,7 +116,19 @@ pub fn handle_link(mut s: State, url: str, mut cmds: native.Cmds<Msg>) {
         s.sheet_error = ""
         s.sheet_loading = false
         s.sheet_preview_tracks = []
+        s.sheet_preview_cover = ""
+        spotify_preview(mut s, mut cmds)
         return
+    }
+    if low.contains("://room/") || low.contains("/room/") {
+        let parts = url.split("/room/")
+        if parts.len() >= 2 {
+            let code = ascii_upper(parts[1].trim().clone())
+            if code.len() >= 4 {
+                s.incoming_invite = .Some(IncomingRoomInvite { code, sender_name: "A friend", room_title: "Listening Room" })
+                return
+            }
+        }
     }
     let list = extract_param(url, "list")
     if list.len() > 0 {
@@ -122,11 +146,13 @@ pub fn handle_link(mut s: State, url: str, mut cmds: native.Cmds<Msg>) {
         return
     }
     if low.contains("youtu.be/") {
-        let id = "https://youtu.be/"
-        let v = url[id.len()..url.len()]
-        if v.len() > 0 {
-            let video = Video { id: v.clone(), title: "Shared track", artist: "YouTube Music" }
-            s.play_list([video], 0, "Shared track", mut cmds)
+        let parts = url.split("youtu.be/")
+        if parts.len() >= 2 {
+            let tail = parts[1].split("?")[0].split("&")[0].trim().clone()
+            if tail.len() > 0 {
+                let video = Video { id: tail, title: "Shared track", artist: "YouTube Music" }
+                s.play_list([video], 0, "Shared track", mut cmds)
+            }
         }
     }
 }
@@ -146,16 +172,45 @@ pub fn open_see_all(mut s: State, title: str) {
     } else if title == "Your top mixes" {
         s.coll.kind = "mixes"
         s.coll.subtitle = "Your top mixes"
+        s.coll.albums = top_mix_albums()
     } else {
         s.coll.kind = "albums"
         s.coll.title = "Albums & playlists"
         s.coll.subtitle = "Albums & playlists"
+        s.coll.albums = s.albums.clone()
     }
 }
 
 pub fn open_liked(mut s: State) {
     s.coll = CollectionState { open: true, kind: "liked", title: "Liked Songs", tracks: s.favorites.clone() }
     s.coll.subtitle = "${s.favorites.len()} liked songs"
+    check_video_availability(mut s)
+}
+
+pub fn check_video_availability(mut s: State) {
+    if s.favorites.len() == 0 || has_req(s, "avail_videos") { return }
+    let ids = ""
+    let n = if s.favorites.len() > 50 { 50u64 } else { s.favorites.len() }
+    for i in 0..n {
+        if i > 0 { ids.push(",") }
+        ids.push(s.favorites[i].id.clone())
+    }
+    if ids.len() > 0 {
+        s.queue_req("avail_videos", "${API_BASE}/youtube/availability/videos?ids=${percent_encode(ids)}", "GET", "", false, "")
+    }
+}
+
+pub fn check_playlist_availability(mut s: State) {
+    if s.liked_albums.len() == 0 || has_req(s, "avail_playlists") { return }
+    let ids = ""
+    let n = if s.liked_albums.len() > 50 { 50u64 } else { s.liked_albums.len() }
+    for i in 0..n {
+        if i > 0 { ids.push(",") }
+        ids.push(s.liked_albums[i].playlist_id.clone())
+    }
+    if ids.len() > 0 {
+        s.queue_req("avail_playlists", "${API_BASE}/youtube/availability/playlists?ids=${percent_encode(ids)}", "GET", "", false, "")
+    }
 }
 
 pub fn open_user_playlist(mut s: State, id: str) {
@@ -174,13 +229,26 @@ pub fn open_community(mut s: State, c: CommunityPlaylist) {
 
 pub fn open_album(mut s: State, album: MusicAlbum) {
     let pid = album.playlist_id.clone()
+    if s.is_playlist_unavailable(pid.clone()) {
+        s.notify("This playlist is unavailable.")
+        return
+    }
     s.coll = CollectionState { open: true, kind: "album", title: album.title.clone(), subtitle: "Playlist · ${album.artist}", cover: album.art(), loading: true }
     s.coll.album = .Some(album.clone())
     s.queue_req("playlist", "${API_BASE}/youtube/playlist?id=${percent_encode(pid)}", "GET", "", false, pid)
 }
 
+pub fn retry_collection(mut s: State) {
+    if s.coll.album is .Some(album) {
+        let pid = album.playlist_id.clone()
+        s.coll.loading = true
+        s.coll.error = ""
+        s.queue_req("playlist", "${API_BASE}/youtube/playlist?id=${percent_encode(pid)}", "GET", "", false, pid)
+    }
+}
+
 pub fn play_collection_shuffled(mut s: State, mut cmds: native.Cmds<Msg>) {
-    let list = s.coll.tracks.clone()
+    let list = s.coll.visible_tracks()
     let n = list.len()
     if n == 0 { return }
     let mult = if n % 2 != 0 { 3u64 } else if n % 3 != 0 { 5u64 } else if n % 5 != 0 { 7u64 } else { 11u64 }
@@ -528,30 +596,91 @@ pub fn spotify_import(mut s: State, mut cmds: native.Cmds<Msg>) {
 // ---------- Search ----------
 
 pub fn push_recent_query(mut s: State, q: str) {
+    let low = q.ascii_lower_str()
+    if low.starts_with("http://") || low.starts_with("https://") { return }
     let out: Vec<str> = [q.clone()]
     for item in s.search.recent {
-        if item.ascii_lower_str() != q.ascii_lower_str() && out.len() < 15 { out.push(item.clone()) }
+        if item.ascii_lower_str() != low && out.len() < 20 { out.push(item.clone()) }
     }
     s.search.recent = move out
+}
+
+pub fn push_recent_track(mut s: State, video: Video, mut cmds: native.Cmds<Msg>) {
+    let out: Vec<Video> = [video.clone()]
+    for v in s.search.recent_tracks {
+        if v.id != video.id && out.len() < 20 { out.push(v.clone()) }
+    }
+    s.search.recent_tracks = move out
+    s.save_recent_tracks(mut cmds)
 }
 
 pub fn search_submit(mut s: State, mut cmds: native.Cmds<Msg>) {
     let q = s.search.input.trim().clone()
     if q.len() == 0 { return }
+    let list_id = extract_param(q.clone(), "list")
+    if list_id.len() > 0 {
+        s.search.suggestions = []
+        open_album(mut s, MusicAlbum { playlist_id: list_id, title: "YouTube Playlist", artist: "YouTube Music", cover_video_id: "" })
+        return
+    }
+    s.search.active = true
     s.search.input = q.clone()
     s.search.query = q.clone()
     s.search.searched = true
+    s.search.suggestions = []
     s.search.error = ""
     push_recent_query(mut s, q.clone())
     s.save_recent(mut cmds)
     search_run(mut s)
 }
 
+pub fn search_suggest(mut s: State, q: str) {
+    let clean = q.trim().clone()
+    let low = clean.ascii_lower_str()
+    if clean.len() < 2 || low.starts_with("http") {
+        s.search.suggestions = []
+        return
+    }
+    s.search.suggest_for = clean.clone()
+    s.queue_req("search_suggest", "${API_BASE}/youtube/suggest?q=${percent_encode(clean)}", "GET", "", false, clean)
+}
+
+pub fn search_all_playlists_open(mut s: State) {
+    let q = s.search.query.trim().clone()
+    if q.len() == 0 { return }
+    s.search.show_all_playlists = true
+    s.search.all_community = s.search.community.clone()
+    s.search.all_albums = s.search.albums.clone()
+    s.search.all_offset = 0
+    s.search.all_next_token = ""
+    s.search.all_has_more = false
+    s.search.all_loading = true
+    s.queue_req("search_playlists", "${API_BASE}/youtube/search/playlists?q=${percent_encode(q)}&limit=20", "GET", "", false, q)
+}
+
+pub fn search_all_playlists_more(mut s: State) {
+    if s.search.all_loading || !s.search.all_has_more { return }
+    let q = s.search.query.trim().clone()
+    if q.len() == 0 { return }
+    s.search.all_loading = true
+    let url = "${API_BASE}/youtube/search/playlists?q=${percent_encode(q)}&limit=20&offset=${s.search.all_offset}"
+    if s.search.all_next_token.len() > 0 {
+        url.push("&pageToken=${percent_encode(s.search.all_next_token)}")
+    }
+    s.queue_req("search_playlists_more", url, "GET", "", false, q)
+}
+
 pub fn search_run(mut s: State) {
     let q = s.search.query.trim().clone()
     if q.len() == 0 { return }
+    s.search.active = true
     s.search.searched = true
     s.search.loading = true
+    s.search.results = []
+    s.search.albums = []
+    s.search.community = []
+    s.search.next_page_token = ""
+    s.search.has_more = false
     s.search.error = ""
     s.queue_req("search", "${API_BASE}/youtube/search?q=${percent_encode(q)}", "GET", "", false, q)
 }
@@ -630,8 +759,16 @@ pub fn apply_resolved(mut s: State, id: str, ok: bool, body: str, mut cmds: nati
     s.player.ended_seen = false
     let dur = s.player.duration
     let auto = s.player.playing
-    let args = "[${native.quoted(info.url)},$auto,$dur]"
+    let start_sec = s.player.position
+    let cur_v = cur.unwrap_or(Video {})
+    let args = "[${native.quoted(info.url)},$auto,$dur,${native.quoted(cur_v.title.clone())},${native.quoted(cur_v.artist.clone())},${native.quoted(cur_v.art())},$start_sec]"
     cmds.call("audio", "load", args)
+}
+
+pub fn apply_artwork_color(mut s: State, url: str, ok: bool, body: str) {
+    if !ok || url.len() == 0 { return }
+    let rep = std.json.decode<ColorReply>(body) catch { _ => ColorReply {} }
+    if rep.hex != 0 { s.set_artwork_color(url, rep.hex) }
 }
 
 pub fn apply_audio_tick(mut s: State, body: str, mut cmds: native.Cmds<Msg>) {
@@ -643,8 +780,25 @@ pub fn apply_audio_tick(mut s: State, body: str, mut cmds: native.Cmds<Msg>) {
         s.player.loading = true
     } else {
         s.player.loading = false
+        let prev_pos = s.player.last_tick_pos
         s.player.position = st.position
         s.player.playing = st.playing
+        if st.playing {
+            let dt = st.position - prev_pos
+            if dt > 0.0 && dt < 2.5 {
+                s.player.listened_ms += dt * 1000.0
+            }
+            if s.player.current() is .Some(cur) {
+                let dur = if s.player.duration > 0.0 { s.player.duration } else { parse_duration(cur.duration) }
+                if dur > 0.0 && s.player.listened_ms >= (dur * 1000.0) / 3.0 && s.player.counted_id != cur.id {
+                    s.player.counted_id = cur.id.clone()
+                    if !s.token.is_empty() && !has_req(s, "played") {
+                        s.queue_req("played", "${API_BASE}/auth/played", "POST", "{}", true, cur.id.clone())
+                    }
+                }
+            }
+        }
+        s.player.last_tick_pos = st.position
         if st.position < s.player.duration - 1.0 { s.player.ended_seen = false }
     }
     if st.error.len() > 0 && s.player.error.len() == 0 {
@@ -707,7 +861,7 @@ pub fn auth_submit(mut s: State, mut cmds: native.Cmds<Msg>) {
             s.auth.error = "Display name must be 2 to 60 characters."
             return
         }
-        if name.contains(" ") {
+        if !valid_display_name(name.clone()) {
             s.auth.error = "Display name can only use a-z, A-Z, . and - (no spaces)."
             return
         }
@@ -743,6 +897,10 @@ pub fn auth_submit(mut s: State, mut cmds: native.Cmds<Msg>) {
         let pass = s.auth.password.clone()
         if pass.len() < 8 {
             s.auth.error = "Password must be at least 8 characters."
+            return
+        }
+        if s.auth.confirm_password.len() > 0 && pass != s.auth.confirm_password {
+            s.auth.error = "Passwords do not match."
             return
         }
         s.auth.loading = true
@@ -803,13 +961,21 @@ pub fn save_profile(mut s: State, mut cmds: native.Cmds<Msg>) {
         s.notify("Display name must be 2 to 60 characters.")
         return
     }
-    if name.contains(" ") {
+    if !valid_display_name(name.clone()) {
         s.notify("Display name can only use a-z, A-Z, . and - (no spaces).")
         return
     }
+    s.settings.edit_sheet = false
+    s.settings.edit_mode = ""
     let body = "{\"name\":${native.quoted(name)},\"avatarUrl\":${native.quoted(avatar)}}"
     s.queue_req("profile_update", "${API_BASE}/auth/me", "PATCH", body, true, "")
     let _ = cmds
+}
+
+pub fn check_for_updates(mut s: State, manual: bool) {
+    if s.settings.update_checking { return }
+    s.settings.update_checking = true
+    s.queue_req("github_release", "https://api.github.com/repos/Chetan-KK/youtify/releases/latest", "GET", "", false, if manual { "manual" } else { "auto" })
 }
 
 pub fn send_feedback(mut s: State, mut cmds: native.Cmds<Msg>) {
@@ -852,6 +1018,50 @@ pub fn friend_search(mut s: State) {
     s.friends.searching = true
     s.friends.error = ""
     s.queue_req("friend_search", "${API_BASE}/friends/search?q=${percent_encode(q)}", "GET", "", true, q)
+}
+
+pub fn friends_add_search(mut s: State) {
+    let q = s.friends.add_query.trim().clone()
+    if q.len() == 0 {
+        s.friends.add_error = "Enter a username."
+        return
+    }
+    if s.token.is_empty() {
+        s.friends.add_error = "Log in to find friends."
+        return
+    }
+    s.friends.add_searching = true
+    s.friends.add_error = ""
+    s.friends.add_result = .None
+    s.friends.add_searched = false
+    s.queue_req("friend_add_search", "${API_BASE}/friends/search?q=${percent_encode(q)}", "GET", "", true, q)
+}
+
+pub fn friends_start_shared_room(mut s: State, mut cmds: native.Cmds<Msg>) {
+    if s.room.room is .Some(_) {
+        s.room.show = true
+        return
+    }
+    if s.token.is_empty() {
+        s.notify("Sign in to start a room")
+        return
+    }
+    s.friends.starting_shared = true
+    let owner_name = auth_name(s)
+    let owner_avatar = if s.user is .Some(u) { u.avatar() } else { "" }
+    let title = "${owner_name}'s Shared Room"
+    let body = "{\"title\":${native.quoted(title)},\"isShared\":true,\"tracks\":[],\"initialIndex\":0,\"positionMs\":0,\"ownerName\":${native.quoted(owner_name)},\"ownerAvatarUrl\":${native.quoted(owner_avatar)}}"
+    s.queue_req("room_create", "${API_BASE}/rooms", "POST", body, true, "shared")
+    let _ = cmds
+}
+
+pub fn friends_invite_to_room(mut s: State, friend_id: str, mut cmds: native.Cmds<Msg>) {
+    if s.token.is_empty() { return }
+    if s.room.room is .Some(room) {
+        let body = "{\"friendId\":${native.quoted(friend_id)}}"
+        s.queue_req("friends_room_invite", "${API_BASE}/rooms/${percent_encode(room.code)}/invite", "POST", body, true, friend_id.clone())
+    }
+    let _ = cmds
 }
 
 pub fn friend_action(mut s: State, action: str, id: str, mut cmds: native.Cmds<Msg>) {
@@ -1063,17 +1273,104 @@ pub fn room_add_track(mut s: State, video: Video, mut cmds: native.Cmds<Msg>) {
 pub fn room_clear_queue(mut s: State, mut cmds: native.Cmds<Msg>) {
     if s.room.room is .Some(room) {
         if room.queue.len() <= 1 { return }
+        let code = room.code.clone()
         let keep_n = room.current_index + 1
         let out: Vec<Video> = []
+        let tracks_json: Vec<str> = []
         for i in 0..room.queue.len() {
-            if i < keep_n { out.push(room.queue[i].clone()) }
+            if i < keep_n {
+                out.push(room.queue[i].clone())
+                tracks_json.push(video_json(room.queue[i].clone()))
+            }
         }
         let updated = room.clone()
         updated.queue = move out
         s.room.room = .Some(updated)
+        if !s.token.is_empty() {
+            let body = "{\"memberId\":${native.quoted(s.room.member_id)},\"queue\":[${join_strs(tracks_json)}]}"
+            s.queue_req("room_state", "${API_BASE}/rooms/${percent_encode(code)}/state", "POST", body, true, code)
+        }
         s.notify("Queue cleared")
     }
     let _ = cmds
+}
+
+pub fn room_reorder(mut s: State, old_idx: u64, new_idx: u64, mut cmds: native.Cmds<Msg>) {
+    if s.token.is_empty() { return }
+    if s.room.room is .Some(room) {
+        if old_idx >= room.queue.len() || new_idx >= room.queue.len() || old_idx == new_idx { return }
+        let body = "{\"oldIndex\":$old_idx,\"newIndex\":$new_idx,\"memberId\":${native.quoted(s.room.member_id)}}"
+        s.queue_req("room_queue_reorder", "${API_BASE}/rooms/${percent_encode(room.code)}/queue/reorder", "POST", body, true, room.code.clone())
+    }
+    let _ = cmds
+}
+
+pub fn room_smart_shuffle(mut s: State) {
+    if s.room.room is .Some(room) {
+        if room.is_shared || room.queue.len() == 0 { return }
+        let idx = if room.current_index < room.queue.len() { room.current_index } else { 0 }
+        let cur = room.queue[idx].clone()
+        s.room.settings_sheet = false
+        s.queue_req("room_smart_shuffle", "${API_BASE}/youtube/related/${percent_encode(cur.id)}", "GET", "", false, room.code.clone())
+    }
+}
+
+pub fn room_heartbeat(mut s: State, mut cmds: native.Cmds<Msg>) {
+    if !s.is_room_owner() || s.token.is_empty() { return }
+    if s.room.room is .Some(room) {
+        if has_req(s, "room_state") { return }
+        let pos_ms = if s.player.position > 0.0 { (s.player.position * 1000.0).to_u64() } else { 0u64 }
+        let diff = if pos_ms > room.position_ms { pos_ms - room.position_ms } else { room.position_ms - pos_ms }
+        if diff > 3500 || room.is_playing != s.player.playing {
+            let body = "{\"memberId\":${native.quoted(s.room.member_id)},\"isPlaying\":${s.player.playing},\"positionMs\":$pos_ms}"
+            s.queue_req("room_state", "${API_BASE}/rooms/${percent_encode(room.code)}/state", "POST", body, true, room.code.clone())
+        }
+    }
+    let _ = cmds
+}
+
+pub fn room_handle_sse(mut s: State, body: str, mut cmds: native.Cmds<Msg>) {
+    if s.room.room is .None || body.len() == 0 { return }
+    let ev = std.json.decode<RoomSseEvent>(body) catch { _ => return }
+    if ev.event == "ended" {
+        s.room.room = .None
+        s.room.show = false
+        s.notify("The room has ended")
+        return
+    }
+    if ev.data.len() > 0 {
+        let resp = std.json.decode<RoomResponse>(ev.data.clone()) catch { _ => RoomResponse {} }
+        if resp.room.code.len() > 0 {
+            s.room.room = .Some(resp.room.clone())
+            room_sync_player(mut s, mut cmds)
+            return
+        }
+        let direct = std.json.decode<Room>(ev.data.clone()) catch { _ => Room {} }
+        if direct.code.len() > 0 {
+            s.room.room = .Some(direct)
+            room_sync_player(mut s, mut cmds)
+        }
+    }
+}
+
+pub fn room_sync_live_now(mut s: State, mut cmds: native.Cmds<Msg>) {
+    if s.room.room is .Some(room) {
+        s.player.listener_paused = false
+        let now = cmds.time()
+        let elapsed = if room.is_playing && room.updated_at > 0 && now > 0 && now.to_u64() > room.updated_at {
+            let d = now.to_u64() - room.updated_at
+            if d > 120000 { 120000u64 } else { d }
+        } else { 0u64 }
+        let target_sec = (room.position_ms + elapsed).to_f32() / 1000.0
+        s.player.position = target_sec
+        s.player.last_drift_seek_ms = now
+        cmds.call("audio", "seek", "[$target_sec]")
+        if room.is_playing && !s.player.playing {
+            s.player.playing = true
+            cmds.call("audio", "play", "[]")
+        }
+        s.notify("Synced to live room position")
+    }
 }
 
 pub fn room_sync_player(mut s: State, mut cmds: native.Cmds<Msg>) {
@@ -1089,8 +1386,24 @@ pub fn room_sync_player(mut s: State, mut cmds: native.Cmds<Msg>) {
             s.player.index = idx
             s.start_current(mut cmds)
         }
+        let is_listener = s.is_room_listener()
+        if is_listener && s.player.listener_paused { return }
         if room.is_playing && !s.player.playing { s.toggle_play(mut cmds) }
         else if !room.is_playing && s.player.playing { s.toggle_play(mut cmds) }
+        if is_listener && same && room.position_ms > 0 {
+            let now = cmds.time()
+            let elapsed = if room.is_playing && room.updated_at > 0 && now > 0 && now.to_u64() > room.updated_at {
+                let d = now.to_u64() - room.updated_at
+                if d > 120000 { 120000u64 } else { d }
+            } else { 0u64 }
+            let target_sec = (room.position_ms + elapsed).to_f32() / 1000.0
+            let drift = if target_sec > s.player.position { target_sec - s.player.position } else { s.player.position - target_sec }
+            if drift > 5.0 && (now - s.player.last_drift_seek_ms > 8000) {
+                s.player.position = target_sec
+                s.player.last_drift_seek_ms = now
+                cmds.call("audio", "seek", "[$target_sec]")
+            }
+        }
     }
 }
 
@@ -1146,9 +1459,15 @@ pub fn handle_storage(mut s: State, key: str, ok: bool, body: str, mut cmds: nat
             let list = std.json.decode<Vec<str>>(body) catch { _ => [] }
             if s.search.recent.is_empty() { s.search.recent = move list }
         }
+    } else if key == "recent_tracks" {
+        s.loaded_recent_tracks = true
+        if ok && body.len() > 0 {
+            let list = std.json.decode<Vec<Video>>(body) catch { _ => [] }
+            if s.search.recent_tracks.is_empty() { s.search.recent_tracks = move list }
+        }
     } else if key == "settings" {
         s.loaded_settings = true
-        if ok && (body == "Left" || body == "Right") { s.settings.swipe_direction = body.clone() }
+        if ok && (body == "Left" || body == "Right" || body == "Both") { s.settings.swipe_direction = body.clone() }
     }
     let _ = cmds
 }
@@ -1192,8 +1511,28 @@ pub fn handle_reply(mut s: State, id: u64, ok: bool, status: u32, body: str, mut
             let resp = std.json.decode<LikedPlaylistsResponse>(body) catch { _ => LikedPlaylistsResponse {} }
             s.liked_albums = resp.playlists.clone()
             s.load_library(mut cmds)
+            check_playlist_availability(mut s)
         }
         s.loaded_liked = true
+    } else if kind == "played" {
+        if ok {
+            let resp = std.json.decode<PlayedResponse>(body) catch { _ => PlayedResponse {} }
+            if resp.played_count > 0 {
+                if s.user is .Some(u) {
+                    s.user = .Some(AuthUser { played_count: resp.played_count, ..u.clone() })
+                }
+            }
+        }
+    } else if kind == "avail_videos" {
+        if ok {
+            let resp = std.json.decode<VideosResponse>(body) catch { _ => VideosResponse {} }
+            s.unavailable_videos = resp.unavailable_ids.clone()
+        }
+    } else if kind == "avail_playlists" {
+        if ok {
+            let resp = std.json.decode<VideosResponse>(body) catch { _ => VideosResponse {} }
+            s.unavailable_playlists = resp.unavailable_ids.clone()
+        }
     } else if kind == "playlists" {
         if ok {
             let resp = std.json.decode<PlaylistsResponse>(body) catch { _ => PlaylistsResponse {} }
@@ -1208,15 +1547,101 @@ pub fn handle_reply(mut s: State, id: u64, ok: bool, status: u32, body: str, mut
             if resp.videos.len() == 0 && resp.albums.len() == 0 && resp.community_playlists.len() == 0 {
                 fallback_search(mut s, rref.clone())
             } else {
-                s.search.results = resp.videos.clone()
-                s.search.albums = resp.albums.clone()
+                s.search.results = dedup_videos(resp.videos.clone())
+                s.search.albums = dedup_albums(resp.albums.clone())
                 s.search.community = resp.community_playlists.clone()
+                if s.search.albums.len() > 0 { s.albums = s.search.albums.clone() }
+                if resp.next_page_token is .Some(t) {
+                    s.search.next_page_token = t.clone()
+                    s.search.has_more = t.len() > 0
+                } else {
+                    s.search.next_page_token = ""
+                    s.search.has_more = resp.has_more
+                }
                 s.search.searched = true
                 s.search.error = ""
             }
         } else {
             fallback_search(mut s, rref.clone())
             if status != 0 && status != 403 && err.len() > 0 { s.search.error = "" }
+        }
+    } else if kind == "search_more" {
+        s.search.loading = false
+        if ok {
+            let resp = std.json.decode<SearchResponse>(body) catch { _ => SearchResponse {} }
+            let merged = s.search.results.clone()
+            for v in resp.videos { merged.push(v.clone()) }
+            s.search.results = dedup_videos(merged)
+            if resp.next_page_token is .Some(t) {
+                s.search.next_page_token = t.clone()
+                s.search.has_more = t.len() > 0
+            } else {
+                s.search.next_page_token = ""
+                s.search.has_more = false
+            }
+        }
+    } else if kind == "search_suggest" {
+        if ok && s.search.input.trim() == rref {
+            let resp = std.json.decode<VideosResponse>(body) catch { _ => VideosResponse {} }
+            s.search.suggestions = resp.suggestions.clone()
+        }
+    } else if kind == "search_playlists" || kind == "search_playlists_more" {
+        s.search.all_loading = false
+        if ok {
+            let resp = std.json.decode<SearchResponse>(body) catch { _ => SearchResponse {} }
+            if kind == "search_playlists" {
+                s.search.all_community = resp.community_playlists.clone()
+                s.search.all_albums = resp.albums.clone()
+            } else {
+                for c in resp.community_playlists { s.search.all_community.push(c.clone()) }
+                for a in resp.albums { s.search.all_albums.push(a.clone()) }
+            }
+            s.search.all_offset = resp.next_offset
+            s.search.all_next_token = resp.next_page_token.clone().unwrap_or("")
+            s.search.all_has_more = resp.has_more || s.search.all_next_token.len() > 0
+        }
+    } else if kind == "related_tail" || kind == "smart_shuffle" {
+        if ok {
+            let resp = std.json.decode<RelatedResponse>(body) catch { _ => RelatedResponse {} }
+            if resp.items.len() > 0 {
+                if s.player.current() is .Some(cur) && cur.id == rref {
+                    let keep_end = s.player.index + 1 + s.player.manual_count
+                    let out: Vec<Video> = []
+                    for i in 0..s.player.queue.len() {
+                        if i < keep_end { out.push(s.player.queue[i].clone()) }
+                    }
+                    for item in resp.items {
+                        let dup = false
+                        for existing in out { if existing.id == item.id { dup = true } }
+                        if !dup { out.push(item.clone()) }
+                    }
+                    s.player.queue = move out
+                    s.save_player(mut cmds)
+                }
+            }
+        }
+    } else if kind == "room_smart_shuffle" {
+        if ok {
+            let resp = std.json.decode<RelatedResponse>(body) catch { _ => RelatedResponse {} }
+            if resp.items.len() > 0 {
+                if s.room.room is .Some(room) && room.code == rref && room.queue.len() > 0 {
+                    let idx = if room.current_index < room.queue.len() { room.current_index } else { 0 }
+                    let cur = room.queue[idx].clone()
+                    let tracks_json: Vec<str> = [video_json(cur.clone())]
+                    for item in resp.items {
+                        if item.id != cur.id && tracks_json.len() < 40 {
+                            tracks_json.push(video_json(item.clone()))
+                        }
+                    }
+                    let req_body = "{\"memberId\":${native.quoted(s.room.member_id)},\"queue\":[${join_strs(tracks_json)}],\"currentIndex\":0}"
+                    s.queue_req("room_state", "${API_BASE}/rooms/${percent_encode(room.code)}/state", "POST", req_body, true, room.code.clone())
+                    s.notify("Smart shuffled room queue")
+                }
+            } else {
+                s.notify("Could not load recommendations right now.")
+            }
+        } else {
+            s.notify("Could not load recommendations right now.")
         }
     } else if kind == "playlist" {
         s.coll.loading = false
@@ -1233,7 +1658,7 @@ pub fn handle_reply(mut s: State, id: u64, ok: bool, status: u32, body: str, mut
                     }
                 }
             }
-            s.coll.tracks = page.tracks.clone()
+            s.coll.tracks = dedup_videos(page.tracks.clone())
             if page.next_page_token is .Some(t) {
                 s.coll.next_page_token = t.clone()
                 s.coll.has_more = t.len() > 0
@@ -1243,6 +1668,9 @@ pub fn handle_reply(mut s: State, id: u64, ok: bool, status: u32, body: str, mut
             }
             s.coll.error = ""
         } else {
+            if status == 403 || status == 404 {
+                if !s.is_playlist_unavailable(rref.clone()) { s.unavailable_playlists.push(rref.clone()) }
+            }
             s.coll.error = if err.len() > 0 { err.clone() } else { "Couldn't load this playlist." }
             s.coll.has_more = false
         }
@@ -1250,7 +1678,9 @@ pub fn handle_reply(mut s: State, id: u64, ok: bool, status: u32, body: str, mut
         s.coll.loading = false
         if ok {
             let page = std.json.decode<PlaylistPage>(body) catch { _ => PlaylistPage {} }
-            for t in page.tracks { s.coll.tracks.push(t.clone()) }
+            let merged = s.coll.tracks.clone()
+            for t in page.tracks { merged.push(t.clone()) }
+            s.coll.tracks = dedup_videos(merged)
             if page.next_page_token is .Some(t) {
                 s.coll.next_page_token = t.clone()
                 s.coll.has_more = t.len() > 0
@@ -1270,6 +1700,10 @@ pub fn handle_reply(mut s: State, id: u64, ok: bool, status: u32, body: str, mut
                         if p.id == rref { out.push(fresh.clone()) } else { out.push(p.clone()) }
                     }
                     s.playlists = move out
+                    if s.import_playlist_id == rref && s.import_batch_cursor < s.import_pending_tracks.len() {
+                        s.import_playlist_id = fresh.id.clone()
+                        queue_next_import_batch(mut s)
+                    }
                 } else {
                     s.replace_playlist(fresh.clone())
                 }
@@ -1277,6 +1711,25 @@ pub fn handle_reply(mut s: State, id: u64, ok: bool, status: u32, body: str, mut
             }
         } else if kind == "create_playlist" {
             s.notify(if err.len() > 0 { err.clone() } else { "Playlist saved on this device" })
+        }
+    } else if kind == "batch_tracks" {
+        if ok {
+            let resp = std.json.decode<PlaylistsResponse>(body) catch { _ => PlaylistsResponse {} }
+            if resp.playlist.id.len() > 0 {
+                s.replace_playlist(resp.playlist.clone())
+                s.load_library(mut cmds)
+            }
+            if s.import_batch_cursor < s.import_pending_tracks.len() {
+                queue_next_import_batch(mut s)
+            } else {
+                s.import_playlist_id = ""
+                s.import_pending_tracks = []
+                s.import_batch_cursor = 0
+            }
+        } else {
+            s.import_playlist_id = ""
+            s.import_pending_tracks = []
+            s.import_batch_cursor = 0
         }
     } else if kind == "delete_playlist" {
         if !ok && err.len() > 0 { s.notify(err.clone()) }
@@ -1295,6 +1748,7 @@ pub fn handle_reply(mut s: State, id: u64, ok: bool, status: u32, body: str, mut
             s.auth.message = resp.message.clone()
             s.auth.code = ""
             s.auth.error = ""
+            s.auth.resend_in = 30
             s.auth.mode = "otp"
         } else {
             s.auth.error = if err.len() > 0 { err.clone() } else { "Could not send verification code." }
@@ -1388,6 +1842,57 @@ pub fn handle_reply(mut s: State, id: u64, ok: bool, status: u32, body: str, mut
         } else {
             s.friends.error = if err.len() > 0 { err.clone() } else { "Couldn't search users." }
         }
+    } else if kind == "friend_add_search" {
+        s.friends.add_searching = false
+        s.friends.add_searched = true
+        if ok {
+            let resp = std.json.decode<SearchUsersResponse>(body) catch { _ => SearchUsersResponse {} }
+            if resp.users.len() > 0 {
+                s.friends.add_result = .Some(resp.users[0].clone())
+            } else {
+                s.friends.add_result = .None
+            }
+            s.friends.add_error = ""
+        } else {
+            s.friends.add_error = if err.len() > 0 { err.clone() } else { "Couldn't search users." }
+        }
+    } else if kind == "friends_room_invite" {
+        if ok {
+            let already = false
+            for f in s.friends.invited { if f == rref { already = true } }
+            if !already { s.friends.invited.push(rref.clone()) }
+            s.notify("Invite sent")
+        } else {
+            s.notify(if err.len() > 0 { err.clone() } else { "Could not send invite." })
+        }
+    } else if kind == "github_release" {
+        s.settings.update_checking = false
+        s.settings.update_checked = true
+        if ok {
+            let rel = std.json.decode<GithubRelease>(body) catch { _ => GithubRelease {} }
+            if rel.tag_name.len() > 0 && rel.tag_name != "v1.0.0" && rel.tag_name != "1.0.0" {
+                let dl = rel.html_url.clone()
+                for a in rel.assets {
+                    if a.name.contains("arm64") && a.name.ends_with(".apk") { dl = a.browser_download_url.clone(); break }
+                }
+                if dl == rel.html_url {
+                    for a in rel.assets {
+                        if a.name.ends_with(".apk") { dl = a.browser_download_url.clone(); break }
+                    }
+                }
+                s.settings.update_available = true
+                s.settings.update_tag = rel.tag_name.clone()
+                s.settings.update_title = rel.name.clone()
+                s.settings.update_url = rel.html_url.clone()
+                s.settings.update_download = dl
+                s.settings.update_notes = rel.body.clone()
+                if rref == "manual" { s.settings.update_dialog = true }
+            } else if rref == "manual" {
+                s.notify("You're on the latest version.")
+            }
+        } else if rref == "manual" {
+            s.notify("Could not check for updates.")
+        }
     } else if kind == "friend_request" || kind == "friend_accept" || kind == "friend_remove" {
         if ok {
             if kind == "friend_request" { s.notify("Friend request sent") }
@@ -1403,6 +1908,7 @@ pub fn handle_reply(mut s: State, id: u64, ok: bool, status: u32, body: str, mut
             let resp = std.json.decode<ImportResponse>(body) catch { _ => ImportResponse {} }
             s.sheet_preview_name = if resp.name.len() > 0 { resp.name.clone() } else { "Spotify Playlist" }
             s.sheet_preview_owner = resp.owner_name.clone()
+            s.sheet_preview_cover = resp.cover_url.clone().unwrap_or("")
             let tracks = if resp.preview.len() > 0 { resp.preview.clone() } else { resp.tracks.clone() }
             s.sheet_preview_tracks = move tracks
             let count = if resp.total > 0 { resp.total } else if resp.track_count > 0 { resp.track_count } else { s.sheet_preview_tracks.len() }
@@ -1432,9 +1938,19 @@ pub fn handle_reply(mut s: State, id: u64, ok: bool, status: u32, body: str, mut
             s.playlists = move out
             s.load_library(mut cmds)
             if s.token.len() > 0 {
+                let first_n = if resp.tracks.len() > 50 { 50u64 } else { resp.tracks.len() }
                 let tracks: Vec<str> = []
-                for t in resp.tracks { tracks.push(video_json(t.clone())) }
+                let i = 0u64
+                while i < first_n {
+                    tracks.push(video_json(resp.tracks[i].clone()))
+                    i += 1
+                }
                 let body2 = "{\"name\":${native.quoted(name)},\"isPublic\":false,\"tracks\":[${join_strs(tracks)}]}"
+                if resp.tracks.len() > 50 {
+                    s.import_playlist_id = id.clone()
+                    s.import_pending_tracks = resp.tracks.clone()
+                    s.import_batch_cursor = 50
+                }
                 s.queue_req("create_playlist", "${API_BASE}/playlists", "POST", body2, true, id.clone())
             }
             s.sheet = ""
@@ -1447,6 +1963,7 @@ pub fn handle_reply(mut s: State, id: u64, ok: bool, status: u32, body: str, mut
         }
     } else if kind == "room_create" {
         s.room.loading = false
+        s.friends.starting_shared = false
         if ok {
             let resp = std.json.decode<RoomResponse>(body) catch { _ => RoomResponse {} }
             if resp.room.code.len() > 0 {
@@ -1459,12 +1976,14 @@ pub fn handle_reply(mut s: State, id: u64, ok: bool, status: u32, body: str, mut
                 s.room.tracks = []
                 s.room.error = ""
                 s.room.invited = []
+                s.friends.invited = []
                 s.room.edit_queue = false
                 s.notify("Listening Room started")
                 room_sync_player(mut s, mut cmds)
             }
         } else {
             s.room.error = if err.len() > 0 { err.clone() } else { "Could not create the room." }
+            if rref == "shared" { s.notify(s.room.error.clone()) }
         }
     } else if kind == "room_join" {
         s.room.loading = false
@@ -1485,7 +2004,7 @@ pub fn handle_reply(mut s: State, id: u64, ok: bool, status: u32, body: str, mut
         } else {
             s.room.error = if err.len() > 0 { err.clone() } else { "Couldn't join that room." }
         }
-    } else if kind == "room_get" || kind == "room_state" || kind == "room_queue_add" || kind == "room_queue_remove" {
+    } else if kind == "room_get" || kind == "room_state" || kind == "room_queue_add" || kind == "room_queue_remove" || kind == "room_queue_reorder" {
         if ok {
             let resp = std.json.decode<RoomResponse>(body) catch { _ => RoomResponse {} }
             if resp.room.code.len() > 0 {
@@ -1582,4 +2101,50 @@ pub fn ascii_upper(text: str) -> str {
         out.push_byte(ascii_upper_byte(text.byte(i)))
     }
     out
+}
+
+pub fn dedup_videos(items: Vec<Video>) -> Vec<Video> {
+    let out: Vec<Video> = []
+    for v in items {
+        if v.id.len() == 0 { continue }
+        let seen = false
+        for e in out { if e.id == v.id { seen = true } }
+        if !seen { out.push(v.clone()) }
+    }
+    out
+}
+
+pub fn dedup_albums(items: Vec<MusicAlbum>) -> Vec<MusicAlbum> {
+    let out: Vec<MusicAlbum> = []
+    for a in items {
+        if a.playlist_id.len() == 0 { continue }
+        let seen = false
+        for e in out { if e.playlist_id == a.playlist_id { seen = true } }
+        if !seen { out.push(a.clone()) }
+    }
+    out
+}
+
+pub fn digits_only(text: str) -> str {
+    let out = ""
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b >= 48 && b <= 57 && out.len() < 6 { out.push_byte(b) }
+    }
+    out
+}
+
+pub fn queue_next_import_batch(mut s: State) {
+    if s.import_playlist_id.len() == 0 || s.import_batch_cursor >= s.import_pending_tracks.len() { return }
+    let end = s.import_batch_cursor + 50
+    if end > s.import_pending_tracks.len() { end = s.import_pending_tracks.len() }
+    let batch: Vec<str> = []
+    let i = s.import_batch_cursor
+    while i < end {
+        batch.push(video_json(s.import_pending_tracks[i].clone()))
+        i += 1
+    }
+    s.import_batch_cursor = end
+    let body = "{\"tracks\":[${join_strs(batch)}]}"
+    s.queue_req("batch_tracks", "${API_BASE}/playlists/${percent_encode(s.import_playlist_id)}/tracks/batch", "POST", body, true, s.import_playlist_id.clone())
 }

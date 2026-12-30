@@ -1,0 +1,8 @@
+Package {
+    name: "bn_host"
+    deps: [
+        Dep { name: "native", source: .Path { path: "../native" } }
+        Dep { name: "app", source: .Path { path: "../../src" } }
+    ]
+    ffi: Ffi { symbols: ["bn_open", "bn_step", "bn_rest", "bn_close", "bn_wave"] }
+}

@@ -4,33 +4,40 @@ pub fn mini_player(s: State, mut v: native.View<Msg>) {
     let cur = s.player.current()
     if cur is .Some(video) {
         let liked = s.is_favorite(video.id.clone())
-        let frac = if s.player.duration > 0.0 { s.player.position / s.player.duration } else { 0.0 }
+        let dur = if s.player.duration > 0.0 { s.player.duration } else { parse_duration(video.duration) }
+        let frac = if dur > 0.0 { s.player.position / dur } else { 0.0 }
         let pct = if frac < 0.0 { 0.0 } else if frac > 1.0 { 1.0 } else { frac }
-        v.col("mini_wrap", native.Style { padding_left: 8.0, padding_right: 8.0, padding_bottom: 6.0, background: native.rgb(0x5A3538) }) { v =>
-            v.col("mini_card", native.Style { radius: 8.0, background: native.rgb(0x5A3538), overflow: .Hidden, press_opacity: 0.85 }) { v =>
+        let bg = s.artwork_color_for(video.art(), native.rgb(0x3D0408)).mix(native.rgb(0x4A0409), 0.58)
+        let is_listener = s.is_room_listener()
+        let mini_y = v.spring_from("mini_in", 42.0, 0.0, native.SNAPPY)
+        let mini_op = v.spring_from("mini_op", 0.0, 1.0, native.SMOOTH)
+        let smooth_pct = v.spring("mini_pct", pct * 100.0, native.SMOOTH)
+        let like_sc = v.spring("mini_like", if liked { 1.12 } else { 1.0 }, native.BOUNCY)
+        v.col("mini_wrap", native.Style { padding_left: 8.0, padding_right: 8.0, padding_bottom: 4.0, background: native.CLEAR, move_y: mini_y, opacity: mini_op }) { v =>
+            v.col("mini_card", native.Style { radius: 8.0, background: bg, border_width: 1.0, border_color: BLOOD_DEEP.fade(0.75), shadow_y: 4.0, shadow_blur: 14.0, shadow_color: native.BLACK.fade(0.45), overflow: .Hidden }) { v =>
                 v.row("mini_row", native.Style { dir: .Row, align: .Center, height: 56.0, padding_left: 8.0, padding_right: 4.0 }) { v =>
-                    v.col("tap", native.Style { flex: 1.0, height: 56.0, dir: .Row, align: .Center }) { v =>
+                    v.col("tap", native.Style { flex: 1.0, height: 56.0, dir: .Row, align: .Center, press_opacity: 0.8 }) { v =>
                         v.on_press(.OpenPlayer)
                         artwork(mut v, "art", video.art(), 42.0, 4.0)
                         v.col("meta", native.Style { flex: 1.0, padding_left: 10.0, padding_right: 6.0, gap: 1.0 }) { v =>
                             v.lines("title", video.title.clone(), 1, native.Style { font_size: 12.5, weight: .Bold, color: WHITE })
-                            v.lines("artist", video.artist.clone(), 1, native.Style { font_size: 11.0, color: native.rgb(0xD0D0D0) })
+                            v.lines("artist", video.artist.clone(), 1, native.Style { font_size: 11.0, color: native.rgb(0xD8B8BE) })
                         }
                     }
-                    v.col("like", native.Style { width: 38.0, height: 44.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+                    v.col("like", native.Style { width: 38.0, height: 44.0, align: .Center, justify: .Center, scale: like_sc, press_opacity: 0.6, press_scale: 0.84 }) { v =>
                         v.on_press(.ToggleFavorite(video.clone()))
-                        icon(mut v, "i", if liked { "check_circle" } else { "add_circle" }, 24.0, if liked { GREEN } else { gray(0.7) })
+                        icon(mut v, "i", if liked { "check_circle" } else { "add_circle" }, 24.0, if liked { BLOOD_BRIGHT } else { gray(0.7) })
                     }
-                    v.col("toggle", native.Style { width: 42.0, height: 44.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+                    v.col("toggle", native.Style { width: 42.0, height: 44.0, align: .Center, justify: .Center, press_opacity: 0.6, press_scale: 0.84 }) { v =>
                         v.on_press(.TogglePlay)
-                        icon(mut v, "i", if s.player.playing { "pause" } else { "play" }, 27.0, WHITE)
+                        icon(mut v, "i", if s.player.playing { "pause" } else { "play" }, 28.0, WHITE)
                     }
                 }
-                v.row("progress", native.Style { dir: .Row, height: 2.0, background: gray(0.14) }) { v =>
+                v.row("progress", native.Style { dir: .Row, height: 2.5, background: BLOOD_CLOT }) { v =>
                     if s.player.loading {
-                        v.space("load", native.Style { width_pct: 35.0, height: 2.0, background: GREEN })
-                    } else if pct > 0.0 {
-                        v.space("fill", native.Style { width_pct: pct * 100.0, height: 2.0, background: WHITE })
+                        v.space("load", native.Style { width_pct: 38.0, height: 2.5, background: BLOOD_BRIGHT })
+                    } else if smooth_pct > 0.0 {
+                        v.space("fill", native.Style { width_pct: smooth_pct, height: 2.5, background: if is_listener { BLOOD_GLOSS } else { BLOOD_BRIGHT } })
                     }
                 }
             }
@@ -39,13 +46,34 @@ pub fn mini_player(s: State, mut v: native.View<Msg>) {
 }
 
 pub fn collapsed_room(s: State, room: Room, mut v: native.View<Msg>) {
-    v.col("room_wrap", native.Style { padding_left: 8.0, padding_right: 8.0, padding_bottom: 4.0 }) { v =>
-        v.row("room_bar", native.Style { dir: .Row, align: .Center, gap: 8.0, height: 40.0, radius: 8.0, background: native.rgb(0x354650), padding_left: 12.0, padding_right: 8.0, press_opacity: 0.8 }) { v =>
+    let owner_label = if room.owner_name.len() > 0 { room.owner_name.clone() } else { "Listener" }
+    let is_loading = s.player.current() is .Some(_) && s.player.loading
+    let rm_y = v.spring_from("rm_in", 34.0, 0.0, native.SNAPPY)
+    let rm_op = v.spring_from("rm_op", 0.0, 1.0, native.SMOOTH)
+    v.col("room_wrap", native.Style { padding_left: 8.0, padding_right: 8.0, padding_bottom: 4.0, move_y: rm_y, opacity: rm_op }) { v =>
+        v.row("room_bar", native.Style { dir: .Row, align: .Center, gap: 8.0, min_height: 40.0, radius: 8.0, background: native.rgb(0x320B13), border_width: 1.0, border_color: BLOOD_DEEP, padding_x: 12.0, padding_y: 8.0, press_opacity: 0.85, press_scale: 0.98 }) { v =>
             v.on_press(.OpenRoomScreen)
-            icon(mut v, "i", "room", 16.0, GREEN)
-            v.lines("t", "Listening Room · ${room.title}", 1, native.Style { flex: 1.0, font_size: 13.0, weight: .Bold, color: WHITE })
-            v.row("join", native.Style { dir: .Row, align: .Center, height: 24.0, padding_x: 10.0, radius: 12.0, background: native.rgb(0x2A2A2A) }) { v =>
-                v.text("l", "Open", native.Style { font_size: 10.5, weight: .Bold, color: WHITE })
+            if is_loading {
+                v.spinner("sp", BLOOD_BRIGHT)
+            }
+            v.lines("t", "${owner_label}'s Room", 1, native.Style { flex: 1.0, font_size: 13.5, weight: .Bold, color: WHITE })
+            v.row("members", native.Style { dir: .Row, align: .Center, gap: 4.0 }) { v =>
+                let n = if room.members.len() > 4 { 4u64 } else { room.members.len() }
+                let i = 0u64
+                while i < n {
+                    let m = room.members[i].clone()
+                    let url = m.avatar()
+                    let bg = if m.is_owner { GREEN } else { SURFACE }
+                    let fg = if m.is_owner { ON_ACCENT } else { WHITE }
+                    if url.len() > 0 {
+                        v.image("m_$i", url, .Cover, native.Style { width: 24.0, height: 24.0, radius: 12.0, background: bg })
+                    } else {
+                        v.col("m_$i", native.Style { width: 24.0, height: 24.0, radius: 12.0, background: bg, align: .Center, justify: .Center }) { v =>
+                            v.text("i", initials(m.name.clone()), native.Style { font_size: 10.0, weight: .Heavy, color: fg })
+                        }
+                    }
+                    i += 1
+                }
             }
         }
     }
@@ -65,25 +93,59 @@ pub fn player_screen(s: State, mut v: native.View<Msg>) {
     let p = s.player
     let liked = s.is_favorite(video.id.clone())
     let dur = if p.duration > 0.0 { p.duration } else { parse_duration(video.duration) }
-    let frac = if dur > 0.0 { p.position / dur } else { 0.0 }
+    let live_frac = if dur > 0.0 { p.position / dur } else { 0.0 }
+    let frac = if p.seek_drag { p.seek_frac } else { live_frac }
     let pct = if frac < 0.0 { 0.0 } else if frac > 1.0 { 1.0 } else { frac }
-    v.col("player_root", native.Style { flex: 1.0, background: native.rgb(0x2D4046), gradient_to: BLACK, gradient_angle: 180.0, padding_top: top, padding_bottom: bottom }) { v =>
-        v.row("p_top", native.Style { dir: .Row, align: .Center, padding_left: 12.0, padding_right: 12.0, padding_top: 4.0, height: 52.0 }) { v =>
-            v.col("down", native.Style { width: 40.0, height: 40.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
-                v.on_press(.ClosePlayer)
-                icon(mut v, "i", "down", 30.0, WHITE)
-            }
-            v.col("mid", native.Style { flex: 1.0, align: .Center, gap: 2.0 }) { v =>
-                v.text("k", "PLAYING FROM ${if p.queue_title.len() > 0 { "PLAYLIST" } else { "YOUTIFY" }}", native.Style { font_size: 10.0, weight: .Semibold, color: MUTED, letter_spacing: 1.2 })
-                v.lines("title", if p.queue_title.len() > 0 { p.queue_title.clone() } else { "Youtify" }, 1, native.Style { font_size: 13.0, weight: .Heavy, color: WHITE })
-            }
-            v.col("more", native.Style { width: 40.0, height: 40.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
-                v.on_press(.OpenSongSheet(video.clone()))
-                icon(mut v, "i", "more_h", 22.0, WHITE)
+    let shown_pos = if p.seek_drag { dur * pct } else if p.loading && p.position <= 0.0 { 0.0 } else { p.position }
+    let bg = s.artwork_color_for(video.art(), native.rgb(0x5E050B)).mix(native.rgb(0x6B050D), 0.55)
+    let is_listener = s.is_room_listener()
+    let in_room = s.room.room is .Some(_)
+    let h = if v.env.height > 0.0 { v.env.height } else { 860.0 }
+    let enter_y = v.spring_from("p_enter_${p.open_seq}", h, 0.0, native.SNAPPY)
+    let close_target = if p.closing { h } else { 0.0 }
+    let drag_offset = v.spring_held("player_drag_${p.open_seq}", p.drag_y, close_target, native.SNAPPY)
+    let drag_pos = if drag_offset > 0.0 { drag_offset } else { 0.0 }
+    let y_move = enter_y + drag_pos
+    let dismiss_frac = if h > 0.0 { y_move / h } else { 0.0 }
+    let clamped_frac = if dismiss_frac < 0.0 { 0.0 } else if dismiss_frac > 1.0 { 1.0 } else { dismiss_frac }
+    let drag_sc = 1.0 - clamped_frac * 0.06
+    let drag_rad = if y_move > 3.0 { 24.0 } else { 0.0 }
+    let scrim_op = (1.0 - clamped_frac) * 0.65
+    let art_size = if v.env.width > 0.0 && v.env.width - 48.0 < 340.0 { v.env.width - 48.0 } else { 340.0 }
+    let art_play_sc = v.spring("art_play", if p.playing { 1.0 } else { 0.89 }, native.SMOOTH)
+    let art_track_sc = v.spring_from("art_tr_${video.id}", 0.93, 1.0, native.SNAPPY)
+    let art_sc = art_play_sc * art_track_sc
+    let heart_sc = v.spring("p_heart", if liked { 1.14 } else { 1.0 }, native.BOUNCY)
+    let thumb_sc = v.spring("thumb_sc", if p.seek_drag { 1.38 } else { 1.0 }, native.SNAPPY)
+    let shown_pct = if p.seek_drag { pct * 100.0 } else { v.spring("p_pct", pct * 100.0, native.SMOOTH) }
+
+    v.col("player", native.Style { position: .Absolute, left: 0.0, right: 0.0, top: 0.0, bottom: 0.0, background: native.BLACK.fade(scrim_op) }) { v =>
+    v.col("player_root", native.Style { flex: 1.0, background: bg, gradient_to: BLACK, gradient_angle: 180.0, padding_top: top, padding_bottom: bottom, move_y: y_move, scale: drag_sc, radius_top_left: drag_rad, radius_top_right: drag_rad, overflow: .Hidden }) { v =>
+        v.col("drip_top", native.Style { position: .Absolute, left: 0.0, right: 0.0, top: 0.0, width_pct: 100.0, overflow: .Hidden }) { v =>
+            blood_drip_banner(mut v, "drips", v.env.width, 38.0)
+        }
+        v.col("drag_head", native.Style {}) { v =>
+            v.on_drag { d => .PlayerDrag(d) }
+            v.row("p_top", native.Style { dir: .Row, align: .Center, padding_left: 12.0, padding_right: 12.0, padding_top: 4.0, height: 52.0 }) { v =>
+                v.col("down", native.Style { width: 40.0, height: 40.0, align: .Center, justify: .Center, press_opacity: 0.6, press_scale: 0.86 }) { v =>
+                    v.on_press(.ClosePlayer)
+                    icon(mut v, "i", "down", 30.0, WHITE)
+                }
+                v.col("mid", native.Style { flex: 1.0, align: .Center, gap: 2.0 }) { v =>
+                    v.text("k", "PLAYING FROM ${if p.queue_title.len() > 0 { "PLAYLIST" } else { "BLOODIFY" }}", native.Style { font_size: 10.0, weight: .Semibold, color: MUTED, letter_spacing: 1.2 })
+                    v.lines("title", if p.queue_title.len() > 0 { p.queue_title.clone() } else { "Bloodify" }, 1, native.Style { font_size: 13.0, weight: .Heavy, color: WHITE })
+                }
+                v.col("more", native.Style { width: 40.0, height: 40.0, align: .Center, justify: .Center, press_opacity: 0.6, press_scale: 0.86 }) { v =>
+                    v.on_press(.OpenPlayerMore(video.clone()))
+                    icon(mut v, "i", "more_h", 22.0, WHITE)
+                }
             }
         }
         v.col("art_wrap", native.Style { flex: 1.0, align: .Center, justify: .Center, padding_x: 24.0, padding_y: 12.0 }) { v =>
-            artwork(mut v, "art", video.hd_art(), 330.0, 10.0)
+            v.on_drag { d => .PlayerDrag(d) }
+            v.col("art_shadow", native.Style { width: art_size, height: art_size, radius: 10.0, overflow: .Hidden, scale: art_sc, shadow_y: if p.playing { 16.0 } else { 8.0 }, shadow_blur: if p.playing { 30.0 } else { 18.0 }, shadow_color: native.BLACK.fade(0.56) }) { v =>
+                artwork(mut v, "art", video.hd_art(), art_size, 10.0)
+            }
         }
         v.col("info", native.Style { padding_x: 22.0, padding_bottom: 6.0 }) { v =>
             v.row("title_row", native.Style { dir: .Row, align: .Center, gap: 8.0 }) { v =>
@@ -91,77 +153,165 @@ pub fn player_screen(s: State, mut v: native.View<Msg>) {
                     v.lines("title", video.title.clone(), 1, native.Style { font_size: 22.0, weight: .Heavy, color: WHITE, letter_spacing: -0.3 })
                     v.lines("artist", video.artist.clone(), 1, native.Style { font_size: 15.0, weight: .Medium, color: MUTED })
                 }
-                v.col("like", native.Style { width: 42.0, height: 42.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+                v.col("like", native.Style { width: 42.0, height: 42.0, align: .Center, justify: .Center, scale: heart_sc, press_opacity: 0.65, press_scale: 0.82 }) { v =>
                     v.on_press(.ToggleFavorite(video.clone()))
-                    icon(mut v, "i", if liked { "heart" } else { "heart_o" }, 27.0, if liked { GREEN } else { WHITE })
+                    icon(mut v, "i", if liked { "heart" } else { "heart_o" }, 28.0, if liked { GREEN } else { WHITE })
                 }
             }
             if p.error.len() > 0 {
-                v.row("err", native.Style { dir: .Row, align: .Center, gap: 8.0, margin_top: 8.0, padding_x: 10.0, padding_y: 6.0, radius: 8.0, background: SURFACE }) { v =>
-                    icon(mut v, "i", "circle", 16.0, ORANGE)
-                    v.text("m", p.error.clone(), native.Style { flex: 1.0, font_size: 11.5, color: MUTED })
+                v.row("err", native.Style { dir: .Row, align: .Center, gap: 8.0, margin_top: 8.0, padding_x: 10.0, padding_y: 7.0, radius: 8.0, background: SURFACE }) { v =>
+                    icon(mut v, "i", "info", 16.0, ORANGE)
+                    v.lines("m", p.error.clone(), 2, native.Style { flex: 1.0, font_size: 11.5, color: MUTED })
+                    v.col("yt", native.Style { padding_x: 10.0, padding_y: 5.0, radius: 12.0, background: FIELD_BG, border_width: 1.0, border_color: SEP, press_opacity: 0.7 }) { v =>
+                        v.on_press(.OpenYouTube(video.clone()))
+                        v.text("l", "YouTube", native.Style { font_size: 11.0, weight: .Bold, color: WHITE })
+                    }
                 }
             }
         }
-        v.col("seek", native.Style { padding_x: 22.0, padding_top: 8.0 }) { v =>
-            v.row("slider", native.Style { dir: .Row, align: .Center, gap: 2.0, height: 28.0 }) { v =>
-                let segs = 24u64
-                let i = 0u64
-                while i < segs {
-                    let at = (i.to_f32() + 0.5) / segs.to_f32()
-                    let on = at <= pct
-                    v.col("seg_$i", native.Style { flex: 1.0, height: 28.0, justify: .Center, press_opacity: 0.8 }) { v =>
-                        v.on_press(.SeekPercent(at))
-                        v.space("bar", native.Style { width_pct: 100.0, height: if i == 0 || i == segs - 1 { 4.0 } else { 4.0 }, radius: 2.0, background: if on { WHITE } else if p.loading { gray(0.25) } else { gray(0.24) } })
+        v.col("seek", native.Style { padding_x: 22.0, padding_top: 10.0 }) { v =>
+            v.col("scrubber", native.Style { height: 28.0, justify: .Center }) { v =>
+                if is_listener {
+                    v.on_press(.RoomSyncLive)
+                } else {
+                    v.on_drag { d => .SeekDrag(d) }
+                }
+                // Visual continuous bar
+                v.row("track", native.Style { dir: .Row, align: .Center, height: 4.0, radius: 2.0, background: BLOOD_CLOT, overflow: .Hidden }) { v =>
+                    if p.loading {
+                        v.space("load", native.Style { width_pct: 38.0, height: 4.0, radius: 2.0, background: BLOOD_BRIGHT })
+                    } else if shown_pct > 0.0 {
+                        v.space("fill", native.Style { width_pct: shown_pct, height: 4.0, radius: 2.0, background: if is_listener { BLOOD_GLOSS } else { BLOOD_BRIGHT } })
                     }
-                    i += 1
+                }
+                // Thumb dot positioned via percentage flex spacer
+                if !p.loading {
+                    v.row("thumb_row", native.Style { position: .Absolute, left: 0.0, right: 0.0, top: 0.0, bottom: 0.0, dir: .Row, align: .Center }) { v =>
+                        if shown_pct > 0.0 {
+                            v.space("lead", native.Style { width_pct: shown_pct * 0.96, height: 1.0 })
+                        }
+                        v.space("dot", native.Style { width: 12.0, height: 12.0, radius: 6.0, scale: thumb_sc, background: if is_listener { BLOOD_GLOSS } else { WHITE } })
+                    }
+                }
+                // Invisible tap zones for quick tap-to-seek (and tests)
+                if !is_listener {
+                    v.row("slider", native.Style { position: .Absolute, left: 0.0, right: 0.0, top: 0.0, bottom: 0.0, dir: .Row, align: .Center }) { v =>
+                        let segs = 20u64
+                        let i = 0u64
+                        while i < segs {
+                            let at = (i.to_f32() + 0.5) / segs.to_f32()
+                            v.col("seg_$i", native.Style { flex: 1.0, height: 28.0 }) { v =>
+                                v.on_press(.SeekPercent(at))
+                            }
+                            i += 1
+                        }
+                    }
                 }
             }
             v.row("times", native.Style { dir: .Row, align: .Center, justify: .Between, padding_top: 2.0 }) { v =>
-                v.text("cur", format_time(if p.loading && p.position <= 0.0 { 0.0 } else { p.position }), native.Style { font_size: 11.0, color: MUTED, tabular: true })
+                v.text("cur", format_time(shown_pos), native.Style { font_size: 11.0, color: if is_listener { GREEN } else { MUTED }, tabular: true })
                 v.text("dur", format_time(dur), native.Style { font_size: 11.0, color: MUTED, tabular: true })
             }
         }
         v.row("controls", native.Style { dir: .Row, align: .Center, justify: .Between, padding_x: 24.0, padding_top: 8.0 }) { v =>
-            v.col("shuffle", native.Style { width: 44.0, height: 44.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+            v.col("shuffle", native.Style { width: 44.0, height: 44.0, align: .Center, justify: .Center, press_opacity: 0.65, press_scale: 0.85, opacity: if is_listener { 0.35 } else { 1.0 } }) { v =>
                 v.on_press(.ToggleShuffle)
-                icon(mut v, "i", "shuffle", 24.0, if p.shuffle { GREEN } else { WHITE })
+                let mode = if in_room && p.shuffle_mode == "smart" { "shuffle" } else { p.shuffle_mode.clone() }
+                smart_shuffle_icon(mut v, "i", mode, 24.0)
             }
-            v.col("prev", native.Style { width: 48.0, height: 48.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+            v.col("prev", native.Style { width: 48.0, height: 48.0, align: .Center, justify: .Center, press_opacity: 0.65, press_scale: 0.85, opacity: if is_listener { 0.35 } else { 1.0 } }) { v =>
                 v.on_press(.PrevTrack)
                 icon(mut v, "i", "prev", 40.0, WHITE)
             }
-            v.col("play", native.Style { width: 66.0, height: 66.0, radius: 33.0, align: .Center, justify: .Center, background: WHITE, press_opacity: 0.8, press_scale: 0.95 }) { v =>
+            v.col("play", native.Style { width: 66.0, height: 66.0, radius: 33.0, align: .Center, justify: .Center, background: GREEN, gradient_to: BLOOD_DEEP, gradient_angle: 145.0, border_width: 1.5, border_color: BLOOD_GLOSS.fade(0.45), shadow_y: 6.0, shadow_blur: 18.0, shadow_color: GREEN.fade(0.55), press_opacity: 0.88, press_scale: 0.90 }) { v =>
                 v.on_press(.TogglePlay)
-                icon(mut v, "i", if p.playing { "pause" } else { "play" }, 38.0, BLACK)
+                if p.loading {
+                    v.spinner("sp", ON_ACCENT)
+                } else {
+                    icon(mut v, "i", if p.playing { "pause" } else { "play" }, 38.0, ON_ACCENT)
+                }
             }
-            v.col("next", native.Style { width: 48.0, height: 48.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+            v.col("next", native.Style { width: 48.0, height: 48.0, align: .Center, justify: .Center, press_opacity: 0.65, press_scale: 0.85, opacity: if is_listener { 0.35 } else { 1.0 } }) { v =>
                 v.on_press(.NextTrack)
                 icon(mut v, "i", "next", 40.0, WHITE)
             }
-            v.col("repeat", native.Style { width: 44.0, height: 44.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+            v.col("repeat", native.Style { width: 44.0, height: 44.0, align: .Center, justify: .Center, press_opacity: 0.65, press_scale: 0.85, opacity: if is_listener { 0.35 } else { 1.0 } }) { v =>
                 v.on_press(.CycleRepeat)
                 icon(mut v, "i", if p.repeat == "one" { "repeat_one" } else { "repeat" }, 24.0, if p.repeat == "off" { WHITE } else { GREEN })
             }
         }
         v.row("bottom_bar", native.Style { dir: .Row, align: .Center, justify: .Between, padding_x: 34.0, padding_top: 8.0, padding_bottom: 8.0 }) { v =>
-            v.col("devices", native.Style { width: 44.0, height: 40.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
-                v.on_press(.Noop)
-                icon(mut v, "i", "devices", 21.0, MUTED)
+            v.col("devices", native.Style { width: 44.0, height: 40.0, align: .Center, justify: .Center, press_opacity: 0.65, press_scale: 0.86 }) { v =>
+                v.on_press(.ToggleDevices)
+                icon(mut v, "i", "devices", 21.0, if in_room { GREEN } else { MUTED })
             }
-            v.col("queue", native.Style { width: 44.0, height: 40.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+            v.col("queue", native.Style { width: 44.0, height: 40.0, align: .Center, justify: .Center, press_opacity: 0.65, press_scale: 0.86 }) { v =>
                 v.on_press(.ToggleQueue)
                 icon(mut v, "i", "queue", 22.0, WHITE)
+            }
+        }
+        toast_overlay(s, bottom + 18.0, mut v)
+    }
+    }
+}
+
+pub fn devices_sheet(s: State, mut v: native.View<Msg>) {
+    v.col("devices_sheet", native.Style { flex: 1.0, background: SHEET_BG, padding_top: 12.0, padding_bottom: 24.0 }) { v =>
+        v.col("grab", native.Style { align: .Center, padding_bottom: 12.0 }) { v =>
+            v.space("bar", native.Style { width: 38.0, height: 4.0, radius: 2.0, background: SEP })
+        }
+        v.row("head", native.Style { dir: .Row, align: .Center, justify: .Between, padding_x: 20.0, padding_bottom: 14.0 }) { v =>
+            v.text("t", "Listening on", native.Style { font_size: 18.0, weight: .Heavy, color: WHITE })
+            v.col("x", native.Style { width: 32.0, height: 32.0, align: .Center, justify: .Center, press_opacity: 0.5 }) { v =>
+                v.on_press(.ToggleDevices)
+                icon(mut v, "i", "close", 20.0, MUTED)
+            }
+        }
+        v.row("this_dev", native.Style { dir: .Row, align: .Center, gap: 14.0, padding_x: 20.0, padding_y: 12.0 }) { v =>
+            v.col("ic", native.Style { width: 42.0, height: 42.0, radius: 21.0, background: GREEN.fade(0.22), align: .Center, justify: .Center }) { v =>
+                icon(mut v, "i", "phone", 22.0, BLOOD_BRIGHT)
+            }
+            v.col("meta", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                v.text("n", "This device", native.Style { font_size: 15.0, weight: .Bold, color: BLOOD_BRIGHT })
+                v.text("s", "Playing via Bloodify", native.Style { font_size: 12.5, color: MUTED })
+            }
+            playing_bars(mut v, "eq", s.player.playing, 18.0, BLOOD_BRIGHT)
+        }
+        if s.room.room is .Some(room) {
+            v.space("div", native.Style { height: 1.0, background: SEP, margin_y: 8.0 })
+            v.row("room_row", native.Style { dir: .Row, align: .Center, gap: 14.0, padding_x: 20.0, padding_y: 12.0, press_opacity: 0.7 }) { v =>
+                v.on_press(.OpenRoomScreen)
+                v.col("ic", native.Style { width: 42.0, height: 42.0, radius: 21.0, background: BLOOD_CLOT, align: .Center, justify: .Center }) { v =>
+                    icon(mut v, "i", "headphones", 20.0, BLOOD_BRIGHT)
+                }
+                v.col("meta", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                    v.text("n", "${room.owner_name}'s Room", native.Style { font_size: 15.0, weight: .Bold, color: WHITE })
+                    v.text("s", "Synced with ${plural(room.members.len(), "listener", "listeners")}", native.Style { font_size: 12.5, color: MUTED })
+                }
+                icon(mut v, "go", "chevron", 18.0, MUTED)
             }
         }
     }
 }
 
 pub fn queue_sheet(s: State, mut v: native.View<Msg>) {
-    v.col("queue_sheet", native.Style { flex: 1.0, gap: 0.0 }) { v =>
-        v.row("qh", native.Style { dir: .Row, align: .Center, justify: .Between, padding_left: 20.0, padding_right: 12.0, padding_top: 18.0, padding_bottom: 10.0 }) { v =>
-            v.text("t", "Queue", native.Style { font_size: 19.0, weight: .Heavy, color: WHITE })
-            v.col("x", native.Style { width: 34.0, height: 34.0, align: .Center, justify: .Center }) { v =>
+    let manual_start = s.player.index + 1
+    let manual_end = manual_start + s.player.manual_count
+    v.col("queue_sheet", native.Style { flex: 1.0, background: SHEET_BG, gap: 0.0 }) { v =>
+        v.row("qh", native.Style { dir: .Row, align: .Center, justify: .Between, padding_left: 20.0, padding_right: 12.0, padding_top: 18.0, padding_bottom: 10.0, gap: 8.0 }) { v =>
+            v.col("meta", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                v.text("t", "Queue", native.Style { font_size: 19.0, weight: .Heavy, color: WHITE })
+                if s.player.queue_title.len() > 0 {
+                    v.lines("s", "Playing from ${s.player.queue_title}", 1, native.Style { font_size: 12.0, color: MUTED })
+                }
+            }
+            if s.player.manual_count > 0 {
+                v.col("clear", native.Style { padding_x: 12.0, padding_y: 6.0, radius: 14.0, background: FIELD_BG, press_opacity: 0.7 }) { v =>
+                    v.on_press(.ClearManualQueue)
+                    v.text("l", "Clear", native.Style { font_size: 12.0, weight: .Bold, color: RED })
+                }
+            }
+            v.col("x", native.Style { width: 34.0, height: 34.0, align: .Center, justify: .Center, press_opacity: 0.5 }) { v =>
                 v.on_press(.ToggleQueue)
                 icon(mut v, "i", "close", 20.0, MUTED)
             }
@@ -171,17 +321,26 @@ pub fn queue_sheet(s: State, mut v: native.View<Msg>) {
             while i < s.player.queue.len() {
                 let video = s.player.queue[i].clone()
                 let playing = i == s.player.index
+                let in_manual = s.player.manual_count > 0 && i >= manual_start && i < manual_end
                 v.row("qi_${i}", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_left: 16.0, padding_right: 8.0, padding_y: 6.0, press_opacity: 0.65 }) { v =>
                     v.on_press(.QueuePlay(i))
                     artwork(mut v, "art", video.art(), 44.0, 4.0)
                     v.col("meta", native.Style { flex: 1.0, gap: 2.0 }) { v =>
                         v.lines("t", video.title.clone(), 1, native.Style { font_size: 13.5, weight: .Bold, color: if playing { GREEN } else { WHITE } })
-                        v.lines("a", video.artist.clone(), 1, native.Style { font_size: 11.5, color: MUTED })
+                        v.row("sub", native.Style { dir: .Row, align: .Center, gap: 4.0 }) { v =>
+                            v.lines("a", video.artist.clone(), 1, native.Style { shrink: 1.0, font_size: 11.5, color: MUTED })
+                            if in_manual {
+                                v.text("mq", "• In queue", native.Style { font_size: 11.0, weight: .Bold, color: GREEN })
+                            }
+                        }
                     }
-                    if playing { icon(mut v, "now", "play", 16.0, GREEN) }
-                    v.col("rm", native.Style { width: 36.0, height: 36.0, align: .Center, justify: .Center }) { v =>
-                        if s.player.queue.len() > 1 { v.on_press(.QueueRemove(i)) }
-                        icon(mut v, "i", "close", 17.0, MUTED)
+                    if playing {
+                        playing_bars(mut v, "now", s.player.playing, 18.0, GREEN)
+                    } else if s.player.queue.len() > 1 {
+                        v.col("rm", native.Style { width: 36.0, height: 36.0, align: .Center, justify: .Center, press_opacity: 0.5 }) { v =>
+                            v.on_press(.QueueRemove(i))
+                            icon(mut v, "i", "close", 17.0, MUTED)
+                        }
                     }
                 }
                 i += 1

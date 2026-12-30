@@ -8,6 +8,7 @@ pub enum Msg {
     ToastDone(u64)
     Reply(u64, bool, u32, str)
     StorageLoaded(str, bool, str)
+    ArtworkColor(str, bool, str)
     // Home
     HomeFilter(str)
     SeeAll(str)
@@ -20,10 +21,13 @@ pub enum Msg {
     PlayFavorites(u64)
     PlaySearch(u64)
     PlayCollection(u64)
+    PlaySingle(Video)
     ToggleFavorite(Video)
     LikeById(str)
     ToggleLikedAlbum
     OpenSongSheet(Video)
+    OpenPlayerMore(Video)
+    StartSongRoom(Video)
     // Sheets
     CloseSheet
     DismissSheet
@@ -58,33 +62,55 @@ pub enum Msg {
     SearchSubmit
     SearchClear
     SearchRecent(str)
+    SearchFill(str)
+    SearchRemoveRecent(str)
+    SearchClearRecents
+    SearchToggleMoreRecents
+    PlayRecentTrack(u64)
+    SearchRemoveRecentTrack(str)
+    SearchClearRecentTracks
+    SuggestTick(str)
     LoadMoreSearch
+    OpenAllSearchPlaylists
+    CloseAllSearchPlaylists
+    LoadMoreAllSearchPlaylists
     // Library
     LibraryQuery(str)
     LibraryClear
     LibraryGrid
     // Collection
     CloseColl
+    RetryColl
     LoadMoreColl
     ShareColl
     OpenCollOptions
     ShuffleCollection
     StartCollRoom
     ToggleCollAlbum
+    CollFind(str)
+    CollSortOpen
+    CollSort(str)
     // Player
     Resolved(str, bool, str)
     AudioTick(str)
+    MediaAction(str)
     TogglePlay
     NextTrack
     PrevTrack
     ToggleShuffle
     CycleRepeat
     SeekPercent(f32)
+    SeekDrag(native.Drag)
+    PlayerDrag(native.Drag)
     OpenPlayer
     ClosePlayer
+    FinishClosePlayer(u64)
     ToggleQueue
+    ToggleDevices
+    ClearManualQueue
     QueuePlay(u64)
     QueueRemove(u64)
+    RoomSyncLive
     // Room
     OpenRoomSheet
     CloseRoomSheet
@@ -97,12 +123,16 @@ pub enum Msg {
     ConfirmCancel
     ConfirmAccept
     RoomPoll
+    RoomHeartbeat
+    RoomSse(str)
     RoomTogglePlay
     RoomNext
     RoomPrev
     RoomSeek(f32)
     RoomAddCurrent
     RoomRemove(u64)
+    RoomMoveUp(u64)
+    RoomMoveDown(u64)
     RoomPlayIndex(u64)
     OpenRoomScreen
     CloseRoomScreen
@@ -120,30 +150,58 @@ pub enum Msg {
     RoomAddTrack(Video)
     RoomClearQueue
     SmartShuffleRoom
+    AcceptIncomingInvite
+    DismissIncomingInvite
     // Auth / account
     OpenAuth
     CloseAuth
     AuthMode(str)
     AuthEmail(str)
     AuthPassword(str)
+    AuthConfirmPassword(str)
     AuthName(str)
     AuthCode(str)
     AuthSubmit
     AuthResendOtp
+    OtpTick
     Logout
     OpenProfile
     CloseProfile
+    OpenProfileEdit
+    CloseProfileEdit
+    ProfileEditMode(str)
+    RemoveAvatar
+    OpenProfileMore
+    CloseProfileMore
     CloseProfileThenTaste
     CloseProfileThenFriends
     CloseProfileThenSettings
     OpenSettings
     CloseSettings
+    OpenSwipeSheet
+    CloseSwipeSheet
+    CheckUpdates
+    OpenUpdateSheet
+    CloseUpdateSheet
+    DownloadUpdate
     OpenFriends
     CloseFriends
+    FriendsTab(u64)
+    FriendsRefresh
+    OpenAddFriend
+    CloseAddFriend
+    AddFriendQuery(str)
+    AddFriendSearch
+    OpenFriendInfo(Friend)
+    CloseFriendInfo
+    AskRemoveFriend(Friend)
+    FriendsStartSharedRoom
+    FriendsInvite(str)
     FriendQuery(str)
     FriendSearch
     FriendRequest(str)
     FriendAccept(str)
+    FriendDecline(str)
     FriendRemove(str)
     SwipeDir(str)
     OpenEditProfile
@@ -183,12 +241,20 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             }
         }
         .Tab(i) => {
-            if s.tab != i { s.coll.open = false }
+            if s.tab == i {
+                s.coll.open = false
+                s.search.show_all_playlists = false
+            } else {
+                s.coll.open = false
+                s.search.show_all_playlists = false
+            }
             s.tab = i
+            if i == 2 && s.liked_albums.len() > 0 { check_playlist_availability(mut s) }
         }
         .ToastDone(id) => { if s.toast_id == id { s.toast = "" } }
         .Reply(id, ok, status, body) => { handle_reply(mut s, id, ok, status, body, mut cmds) }
         .StorageLoaded(key, ok, body) => { handle_storage(mut s, key, ok, body, mut cmds) }
+        .ArtworkColor(url, ok, body) => { apply_artwork_color(mut s, url, ok, body) }
         // Home
         .HomeFilter(f) => { s.home_filter = move f }
         .SeeAll(title) => { open_see_all(mut s, title) }
@@ -199,11 +265,22 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         .PlayCatalog(i) => { let list = s.catalog.clone(); let title = "Trending tracks"; let ok = home_list(s, title); if i < list.len() { s.play_list(list, i, ok, mut cmds) } }
         .PlayRecent(i) => { let list = recent_list(s); let title = "Recently played"; if i < list.len() { s.play_list(list, i, title, mut cmds) } }
         .PlayFavorites(i) => { let list = s.favorites.clone(); if i < list.len() { s.play_list(list, i, "Liked Songs", mut cmds) } }
-        .PlaySearch(i) => { let list = s.search.results.clone(); if i < list.len() { s.play_list(list, i, search_title(s), mut cmds) } }
+        .PlaySearch(i) => {
+            let list = s.search.results.clone()
+            if i < list.len() {
+                let video = list[i].clone()
+                push_recent_track(mut s, video.clone(), mut cmds)
+                s.play_single_and_related(video, search_title(s), mut cmds)
+            }
+        }
         .PlayCollection(i) => {
-            let list = s.coll.tracks.clone()
+            let list = s.coll.visible_tracks()
             let title = if s.coll.title.len() > 0 { s.coll.title.clone() } else { "Playlist" }
             if i < list.len() { s.play_list(list, i, title, mut cmds) }
+        }
+        .PlaySingle(video) => {
+            close_sheet(mut s)
+            s.play_single_and_related(video.clone(), video.title.clone(), mut cmds)
         }
         .LikeById(id) => {
             if s.find_video(id.clone()) is .Some(video) { s.toggle_favorite(video, mut cmds) }
@@ -216,7 +293,15 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             close_sheet(mut s)
             if s.coll.album is .Some(album) { toggle_liked_album(mut s, album, mut cmds) }
         }
-        .OpenSongSheet(video) => { s.sheet = "song"; s.sheet_video = .Some(video) }
+        .OpenSongSheet(video) => { s.sheet = "song"; s.sheet_video = .Some(video); s.sheet_from_player = false }
+        .OpenPlayerMore(video) => { s.sheet = "song"; s.sheet_video = .Some(video); s.sheet_from_player = true }
+        .StartSongRoom(video) => {
+            close_sheet(mut s)
+            s.player.show = false
+            s.room.title_input = video.title.clone()
+            s.room.tracks = [video]
+            s.room.sheet = true
+        }
         .CloseSheet => { close_sheet(mut s) }
         .DismissSheet => { s.coll.open = false }
         // Sheets
@@ -241,7 +326,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             s.sheet_error = ""
         }
         .OpenCreateSheet => { s.sheet = "create"; s.sheet_video = .None; s.sheet_name = ""; s.sheet_public = false; s.sheet_error = "" }
-        .OpenImportSheet => { s.sheet = "import"; s.sheet_url = ""; s.sheet_error = ""; s.sheet_loading = false; s.sheet_preview_tracks = []; s.sheet_preview_name = ""; s.sheet_preview_owner = ""; s.sheet_preview_count = 0 }
+        .OpenImportSheet => { s.sheet = "import"; s.sheet_url = ""; s.sheet_error = ""; s.sheet_loading = false; s.sheet_preview_tracks = []; s.sheet_preview_name = ""; s.sheet_preview_owner = ""; s.sheet_preview_cover = ""; s.sheet_preview_count = 0 }
         .OpenPlaylistSettings(pid) => {
             if find_playlist(s, pid.clone()) is .Some(p) {
                 s.sheet = "playlist_settings"
@@ -287,6 +372,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             if action == "delete" { delete_playlist(mut s, ref, mut cmds) }
             else if action == "leave_room" { room_leave(mut s, mut cmds) }
             else if action == "logout" { logout(mut s, mut cmds) }
+            else if action == "remove_friend" { friend_action(mut s, "remove", ref, mut cmds) }
         }
         .DeletePlaylist(pid) => { delete_playlist(mut s, pid, mut cmds) }
         .ImportPreviewSubmit => { spotify_preview(mut s, mut cmds) }
@@ -299,7 +385,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         }
         .RemoveFromPlaylist(pid, vid) => { remove_from_playlist(mut s, pid, vid, mut cmds) }
         .ShareVideo(video) => {
-            cmds.share("https://music.youtube.com/watch?v=${video.id}")
+            cmds.share("https://youtu.be/${video.id}")
             close_sheet(mut s)
         }
         .OpenYouTube(video) => {
@@ -307,21 +393,83 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             close_sheet(mut s)
         }
         // Search
-        .SearchInput(t) => { s.search.input = move t }
+        .SearchInput(t) => {
+            s.search.input = move t
+            s.search.active = true
+            if s.search.input.trim().len() < 2 { s.search.suggestions = [] }
+        }
         .SearchSubmit => { search_submit(mut s, mut cmds) }
-        .SearchClear => { s.search.input = ""; s.search.query = ""; s.search.searched = false; s.search.results = []; s.search.albums = []; s.search.community = []; s.search.error = "" }
+        .SearchClear => {
+            s.search.active = false
+            s.search.input = ""
+            s.search.query = ""
+            s.search.searched = false
+            s.search.results = []
+            s.search.albums = []
+            s.search.community = []
+            s.search.suggestions = []
+            s.search.suggest_for = ""
+            s.search.next_page_token = ""
+            s.search.has_more = false
+            s.search.error = ""
+            cmds.animate()
+        }
         .SearchRecent(q) => {
+            s.search.active = true
             s.search.input = q.clone()
             s.search.query = q.clone()
+            s.search.suggestions = []
+            push_recent_query(mut s, q.clone())
+            s.save_recent(mut cmds)
             search_run(mut s)
         }
+        .SearchFill(q) => {
+            s.search.active = true
+            s.search.input = move q
+            s.search.searched = false
+            s.search.suggestions = []
+        }
+        .SearchRemoveRecent(q) => {
+            let out: Vec<str> = []
+            for item in s.search.recent { if item != q { out.push(item.clone()) } }
+            s.search.recent = move out
+            s.save_recent(mut cmds)
+        }
+        .SearchClearRecents => {
+            s.search.recent = []
+            s.search.recent_expanded = false
+            s.save_recent(mut cmds)
+        }
+        .SearchToggleMoreRecents => { s.search.recent_expanded = !s.search.recent_expanded; cmds.animate() }
+        .PlayRecentTrack(i) => {
+            if i < s.search.recent_tracks.len() {
+                let video = s.search.recent_tracks[i].clone()
+                push_recent_track(mut s, video.clone(), mut cmds)
+                s.play_single_and_related(video, "Recents", mut cmds)
+            }
+        }
+        .SearchRemoveRecentTrack(vid) => {
+            let out: Vec<Video> = []
+            for v in s.search.recent_tracks { if v.id != vid { out.push(v.clone()) } }
+            s.search.recent_tracks = move out
+            s.save_recent_tracks(mut cmds)
+        }
+        .SearchClearRecentTracks => {
+            s.search.recent_tracks = []
+            s.save_recent_tracks(mut cmds)
+        }
+        .SuggestTick(q) => { search_suggest(mut s, q) }
         .LoadMoreSearch => { search_more(mut s) }
+        .OpenAllSearchPlaylists => { search_all_playlists_open(mut s) }
+        .CloseAllSearchPlaylists => { s.search.show_all_playlists = false }
+        .LoadMoreAllSearchPlaylists => { search_all_playlists_more(mut s) }
         // Library
         .LibraryQuery(t) => { s.library_query = move t }
         .LibraryClear => { s.library_query = "" }
-        .LibraryGrid => { s.library_grid = !s.library_grid }
+        .LibraryGrid => { s.library_grid = !s.library_grid; cmds.animate(); cmds.haptic(.Select) }
         // Collection
         .CloseColl => { s.coll.open = false }
+        .RetryColl => { retry_collection(mut s) }
         .LoadMoreColl => { coll_more(mut s) }
         .ShareColl => {
             if s.coll.kind == "album" && s.coll.album is .Some(a) {
@@ -331,6 +479,13 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             }
         }
         .OpenCollOptions => { s.sheet = "coll_options" }
+        .CollFind(q) => { s.coll.find_query = move q }
+        .CollSortOpen => { s.sheet = "coll_sort" }
+        .CollSort(mode) => {
+            s.coll.sort_mode = move mode
+            close_sheet(mut s)
+            cmds.animate()
+        }
         .ShuffleCollection => { play_collection_shuffled(mut s, mut cmds) }
         .StartCollRoom => {
             close_sheet(mut s)
@@ -341,25 +496,172 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         // Player
         .Resolved(id, ok, body) => { apply_resolved(mut s, id, ok, body, mut cmds) }
         .AudioTick(body) => { apply_audio_tick(mut s, body, mut cmds) }
-        .TogglePlay => { s.toggle_play(mut cmds) }
-        .NextTrack => { s.next_track(false, mut cmds) }
-        .PrevTrack => { s.prev_track(mut cmds) }
-        .ToggleShuffle => { s.player.shuffle = !s.player.shuffle; s.save_player(mut cmds); s.notify(if s.player.shuffle { "Shuffle on" } else { "Shuffle off" }) }
-        .CycleRepeat => {
-            if s.player.repeat == "off" { s.player.repeat = "all"; s.notify("Repeat all") }
-            else if s.player.repeat == "all" { s.player.repeat = "one"; s.notify("Repeat one") }
-            else { s.player.repeat = "off"; s.notify("Repeat off") }
-            s.save_player(mut cmds)
+        .MediaAction(act) => {
+            if act == "next" {
+                if !s.is_room_listener() {
+                    if s.is_room_owner() { room_command(mut s, "next", mut cmds) }
+                    else { s.next_track(false, mut cmds) }
+                }
+            } else if act == "prev" {
+                if !s.is_room_listener() {
+                    if s.is_room_owner() { room_command(mut s, "prev", mut cmds) }
+                    else { s.prev_track(mut cmds) }
+                }
+            } else if act == "play" {
+                if !s.player.playing {
+                    if s.is_room_listener() { room_sync_live_now(mut s, mut cmds) }
+                    else if s.is_room_owner() { s.toggle_play(mut cmds); room_command(mut s, "toggle", mut cmds) }
+                    else { s.toggle_play(mut cmds) }
+                }
+            } else if act == "pause" {
+                if s.player.playing {
+                    if s.is_room_listener() { s.player.listener_paused = true; s.toggle_play(mut cmds) }
+                    else if s.is_room_owner() { s.toggle_play(mut cmds); room_command(mut s, "toggle", mut cmds) }
+                    else { s.toggle_play(mut cmds) }
+                }
+            } else if act == "toggle" {
+                if s.is_room_listener() {
+                    if s.player.playing { s.player.listener_paused = true; s.toggle_play(mut cmds) }
+                    else { room_sync_live_now(mut s, mut cmds) }
+                } else if s.is_room_owner() {
+                    s.toggle_play(mut cmds)
+                    room_command(mut s, "toggle", mut cmds)
+                } else {
+                    s.toggle_play(mut cmds)
+                }
+            }
         }
-        .SeekPercent(frac) => { s.seek_percent(frac, mut cmds) }
-        .OpenPlayer => { if s.player.queue.len() > 0 { s.player.show = true } }
-        .ClosePlayer => { s.player.show = false; s.player.show_queue = false }
+        .TogglePlay => {
+            cmds.haptic(.Light)
+            if s.is_room_listener() {
+                if s.player.playing {
+                    s.player.listener_paused = true
+                    s.toggle_play(mut cmds)
+                } else {
+                    room_sync_live_now(mut s, mut cmds)
+                }
+            } else if s.is_room_owner() {
+                s.toggle_play(mut cmds)
+                room_command(mut s, "toggle", mut cmds)
+            } else {
+                s.toggle_play(mut cmds)
+            }
+        }
+        .NextTrack => {
+            cmds.haptic(.Light)
+            if s.is_room_listener() {
+                s.notify("Only the host can control playback")
+            } else if s.is_room_owner() {
+                room_command(mut s, "next", mut cmds)
+            } else {
+                s.next_track(false, mut cmds)
+            }
+        }
+        .PrevTrack => {
+            cmds.haptic(.Light)
+            if s.is_room_listener() {
+                s.notify("Only the host can control playback")
+            } else if s.is_room_owner() {
+                room_command(mut s, "prev", mut cmds)
+            } else {
+                s.prev_track(mut cmds)
+            }
+        }
+        .ToggleShuffle => {
+            cmds.haptic(.Select)
+            if s.is_room_listener() { s.notify("Only the host can control playback") }
+            else { s.cycle_shuffle_mode(mut cmds) }
+        }
+        .CycleRepeat => {
+            cmds.haptic(.Select)
+            if s.is_room_listener() {
+                s.notify("Only the host can control playback")
+            } else {
+                if s.player.repeat == "off" { s.player.repeat = "all"; s.notify("Repeat all") }
+                else if s.player.repeat == "all" { s.player.repeat = "one"; s.notify("Repeat one") }
+                else { s.player.repeat = "off"; s.notify("Repeat off") }
+                s.save_player(mut cmds)
+            }
+        }
+        .SeekPercent(frac) => {
+            s.seek_percent(frac, mut cmds)
+            if s.is_room_owner() { room_seek(mut s, frac, mut cmds) }
+        }
+        .SeekDrag(d) => {
+            let dur = if s.player.duration > 0.0 { s.player.duration } else { parse_duration(current_duration(s)) }
+            let cur_frac = if dur > 0.0 { s.player.position / dur } else { 0.0 }
+            if d.phase is .Start {
+                s.player.seek_drag = true
+                s.player.seek_base = cur_frac
+                s.player.seek_frac = cur_frac
+            } else if d.phase is .Move {
+                let next = s.player.seek_base + d.x / 320.0
+                s.player.seek_frac = if next < 0.0 { 0.0 } else if next > 1.0 { 1.0 } else { next }
+            } else {
+                let target = s.player.seek_frac
+                s.player.seek_drag = false
+                if d.phase is .Lift {
+                    s.seek_percent(target, mut cmds)
+                    if s.is_room_owner() { room_seek(mut s, target, mut cmds) }
+                }
+            }
+        }
+        .PlayerDrag(d) => {
+            if s.player.closing { return }
+            s.player.drag_y = d.down(0.0)
+            if d.phase is .Lift {
+                if d.y > 120.0 || d.speed_y > 600.0 {
+                    s.player.closing = true
+                    s.player.show_queue = false
+                    s.player.show_devices = false
+                    s.player.drag_y = native.Hand {}
+                    cmds.haptic(.Light)
+                    let seq = s.player.open_seq
+                    cmds.after(280.0, .FinishClosePlayer(seq))
+                }
+            } else if d.phase is .Cancel {
+                s.player.drag_y = native.Hand {}
+            }
+        }
+        .OpenPlayer => {
+            if s.player.queue.len() > 0 {
+                s.player.show = true
+                s.player.closing = false
+                s.player.open_seq += 1
+                s.player.drag_y = native.Hand {}
+                cmds.haptic(.Light)
+            }
+        }
+        .ClosePlayer => {
+            if s.player.show && !s.player.closing {
+                s.player.closing = true
+                s.player.show_queue = false
+                s.player.show_devices = false
+                s.player.drag_y = native.Hand {}
+                cmds.haptic(.Light)
+                let seq = s.player.open_seq
+                cmds.after(280.0, .FinishClosePlayer(seq))
+            }
+        }
+        .FinishClosePlayer(seq) => {
+            if s.player.closing && s.player.open_seq == seq {
+                s.player.show = false
+                s.player.closing = false
+                s.player.drag_y = native.Hand {}
+            }
+        }
         .ToggleQueue => { s.player.show_queue = !s.player.show_queue }
+        .ToggleDevices => { s.player.show_devices = !s.player.show_devices }
+        .ClearManualQueue => { s.clear_manual_queue(mut cmds); s.notify("Queue cleared") }
+        .RoomSyncLive => { room_sync_live_now(mut s, mut cmds) }
         .QueuePlay(i) => {
             if i < s.player.queue.len() { s.player.index = i; s.start_current(mut cmds) }
         }
         .QueueRemove(i) => {
             if i < s.player.queue.len() && s.player.queue.len() > 1 {
+                let mstart = s.player.index + 1
+                let mend = mstart + s.player.manual_count
+                if s.player.manual_count > 0 && i >= mstart && i < mend { s.player.manual_count -= 1 }
                 let _ = s.player.queue.try_remove(i)
                 if s.player.index > i { s.player.index -= 1 }
                 if s.player.index >= s.player.queue.len() { s.player.index = s.player.queue.len() - 1 }
@@ -375,19 +677,23 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         .CreateRoom => { room_create(mut s, mut cmds) }
         .JoinRoom => { room_join(mut s, mut cmds) }
         .LeaveRoom => {
-            let owner = if s.user is .Some(u) { if s.room.room is .Some(r) { u.id == r.owner_id } else { false } } else { false }
+            let owner = s.is_room_owner()
             let label = if owner { "End" } else { "Leave" }
             s.open_confirm(if owner { "End room?" } else { "Leave room?" }, if owner { "This will disconnect all listeners and close the room." } else { "You will stop syncing playback with this room." }, label, "leave_room", "")
         }
         .RoomPoll => { room_poll(mut s) }
+        .RoomHeartbeat => { room_heartbeat(mut s, mut cmds) }
+        .RoomSse(body) => { room_handle_sse(mut s, body, mut cmds) }
         .RoomTogglePlay => { room_command(mut s, "toggle", mut cmds) }
         .RoomNext => { room_command(mut s, "next", mut cmds) }
         .RoomPrev => { room_command(mut s, "prev", mut cmds) }
         .RoomSeek(frac) => { room_seek(mut s, frac, mut cmds) }
         .RoomAddCurrent => { room_add_current(mut s, mut cmds) }
         .RoomRemove(i) => { room_remove(mut s, i, mut cmds) }
+        .RoomMoveUp(i) => { if i > 0 { room_reorder(mut s, i, i - 1, mut cmds) } }
+        .RoomMoveDown(i) => { room_reorder(mut s, i, i + 1, mut cmds) }
         .RoomPlayIndex(i) => { room_play_index(mut s, i, mut cmds) }
-        .OpenRoomScreen => { s.room.sheet = false; s.room.show = true; s.room.edit_queue = false }
+        .OpenRoomScreen => { s.room.sheet = false; s.player.show_devices = false; s.room.show = true; s.room.edit_queue = false }
         .CopyRoomCode => {
             if s.room.room is .Some(room) {
                 cmds.copy_text(room.code.clone())
@@ -396,7 +702,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             }
         }
         .CloseRoomScreen => { s.room.show = false }
-        .RoomToggleEdit => { s.room.edit_queue = !s.room.edit_queue }
+        .RoomToggleEdit => { s.room.edit_queue = !s.room.edit_queue; cmds.animate(); cmds.haptic(.Select) }
         .OpenRoomInvite => { s.room.invite_sheet = true; s.room.invite_error = ""; friends_fetch(mut s) }
         .CloseRoomInvite => { s.room.invite_sheet = false }
         .RoomInvite(id) => { room_invite_friend(mut s, id, mut cmds) }
@@ -407,43 +713,128 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         .CloseRoomAdd => { s.room.add_sheet = false }
         .RoomAddQuery(t) => { s.room.add_query = move t }
         .RoomAddSearch => { room_add_search(mut s) }
-        .RoomAddTrack(video) => { room_add_track(mut s, video, mut cmds) }
+        .RoomAddTrack(video) => {
+            close_sheet(mut s)
+            room_add_track(mut s, video, mut cmds)
+        }
         .RoomClearQueue => { room_clear_queue(mut s, mut cmds) }
-        .SmartShuffleRoom => { s.notify("Could not load recommendations right now.") }
+        .SmartShuffleRoom => { room_smart_shuffle(mut s) }
+        .AcceptIncomingInvite => {
+            if s.incoming_invite is .Some(inv) {
+                s.room.code_input = inv.code.clone()
+                s.incoming_invite = .None
+                room_join(mut s, mut cmds)
+            }
+        }
+        .DismissIncomingInvite => { s.incoming_invite = .None }
         // Auth / account
-        .OpenAuth => { s.auth.show = true; s.auth.mode = if s.user is .Some(_) { "profile" } else { "landing" }; s.auth.error = ""; s.auth.message = ""; s.auth.password = ""; s.auth.code = "" }
+        .OpenAuth => { s.auth.show = true; s.auth.mode = if s.user is .Some(_) { "profile" } else { "landing" }; s.auth.error = ""; s.auth.message = ""; s.auth.password = ""; s.auth.confirm_password = ""; s.auth.code = "" }
         .CloseAuth => { s.auth.show = false; s.auth.error = "" }
-        .AuthMode(mode) => { s.auth.mode = move mode; s.auth.error = ""; s.auth.message = "" }
+        .AuthMode(mode) => { s.auth.mode = move mode; s.auth.error = ""; s.auth.message = ""; s.auth.confirm_password = "" }
         .AuthEmail(t) => { s.auth.email = move t }
         .AuthPassword(t) => { s.auth.password = move t }
+        .AuthConfirmPassword(t) => { s.auth.confirm_password = move t }
         .AuthName(t) => { s.auth.name = move t }
-        .AuthCode(t) => { s.auth.code = move t }
+        .AuthCode(t) => { s.auth.code = digits_only(t) }
         .AuthSubmit => { auth_submit(mut s, mut cmds) }
         .AuthOtpLogin => {
             s.auth.mode = "login"
             auth_send_otp(mut s, "login", mut cmds)
         }
         .AuthResendOtp => { auth_request_otp(mut s, mut cmds) }
+        .OtpTick => { if s.auth.resend_in > 0 { s.auth.resend_in -= 1 } }
         .Logout => { logout(mut s, mut cmds) }
         .LogoutAsk => {
+            s.settings.profile_more_sheet = false
             s.open_confirm("Log out?", "You can log back in any time.", "Log out", "logout", "")
         }
-        .OpenProfile => { if s.user is .Some(u) { s.settings.edit_name = u.name.clone(); s.settings.edit_avatar = u.avatar(); s.settings.show_profile = true } else { s.auth.show = true; s.auth.mode = "landing" } }
-        .CloseProfile => { s.settings.show_profile = false }
-        .CloseProfileThenTaste => { s.settings.show_profile = false; s.settings.show_taste = true; s.settings.taste_step = 0; s.settings.taste_selected = [] }
-        .CloseProfileThenFriends => { s.settings.show_profile = false; s.friends.show = true; s.friends.error = ""; friends_fetch(mut s) }
-        .CloseProfileThenSettings => { s.settings.show_profile = false; s.settings.show_settings = true }
+        .OpenProfile => {
+            if s.user is .Some(u) {
+                s.settings.edit_name = u.name.clone()
+                s.settings.edit_avatar = u.avatar()
+            }
+            s.settings.show_profile = true
+        }
+        .CloseProfile => { s.settings.show_profile = false; s.settings.edit_sheet = false; s.settings.profile_more_sheet = false }
+        .OpenProfileEdit => {
+            if s.user is .Some(u) {
+                s.settings.edit_name = u.name.clone()
+                s.settings.edit_avatar = u.avatar()
+            }
+            s.settings.edit_mode = ""
+            s.settings.edit_sheet = true
+        }
+        .CloseProfileEdit => { s.settings.edit_sheet = false; s.settings.edit_mode = "" }
+        .ProfileEditMode(m) => {
+            if s.user is .Some(u) {
+                s.settings.edit_name = u.name.clone()
+                s.settings.edit_avatar = u.avatar()
+            }
+            s.settings.edit_mode = move m
+            s.settings.edit_sheet = true
+        }
+        .RemoveAvatar => {
+            s.settings.edit_avatar = ""
+            s.settings.edit_sheet = false
+            s.settings.edit_mode = ""
+            save_profile(mut s, mut cmds)
+        }
+        .OpenProfileMore => { s.settings.profile_more_sheet = true }
+        .CloseProfileMore => { s.settings.profile_more_sheet = false }
+        .CloseProfileThenTaste => { s.settings.profile_more_sheet = false; s.settings.show_profile = false; s.settings.show_taste = true; s.settings.taste_step = 0; s.settings.taste_selected = [] }
+        .CloseProfileThenFriends => { s.settings.profile_more_sheet = false; s.settings.show_profile = false; s.friends.show = true; s.friends.error = ""; friends_fetch(mut s) }
+        .CloseProfileThenSettings => { s.settings.profile_more_sheet = false; s.settings.show_profile = false; s.settings.show_settings = true }
         .OpenSettings => { s.settings.show_settings = true }
-        .CloseSettings => { s.settings.show_settings = false }
+        .CloseSettings => { s.settings.show_settings = false; s.settings.swipe_sheet = false }
+        .OpenSwipeSheet => { s.settings.swipe_sheet = true }
+        .CloseSwipeSheet => { s.settings.swipe_sheet = false }
+        .CheckUpdates => { check_for_updates(mut s, true) }
+        .OpenUpdateSheet => { s.settings.update_dialog = true }
+        .CloseUpdateSheet => { s.settings.update_dialog = false }
+        .DownloadUpdate => {
+            let url = if s.settings.update_download.len() > 0 { s.settings.update_download.clone() } else { s.settings.update_url.clone() }
+            if url.len() > 0 { cmds.open_url(url) }
+            s.settings.update_dialog = false
+        }
         .OpenFriends => { s.friends.show = true; s.friends.error = ""; friends_fetch(mut s) }
-        .CloseFriends => { s.friends.show = false }
+        .CloseFriends => { s.friends.show = false; s.friends.add_sheet = false; s.friends.info_friend = .None }
+        .FriendsTab(t) => { s.friends.tab = t }
+        .FriendsRefresh => { s.friends.invited = []; friends_fetch(mut s) }
+        .OpenAddFriend => { s.friends.add_sheet = true; s.friends.add_query = ""; s.friends.add_error = ""; s.friends.add_result = .None; s.friends.add_searched = false }
+        .CloseAddFriend => { s.friends.add_sheet = false }
+        .AddFriendQuery(q) => { s.friends.add_query = move q }
+        .AddFriendSearch => { friends_add_search(mut s) }
+        .OpenFriendInfo(f) => { s.friends.info_friend = .Some(f) }
+        .CloseFriendInfo => { s.friends.info_friend = .None }
+        .AskRemoveFriend(f) => {
+            s.friends.info_friend = .None
+            let target = if f.friendship_id.len() > 0 { f.friendship_id.clone() } else { f.id.clone() }
+            s.open_confirm("Remove friend?", "Remove ${f.name} from your friends list?", "Remove", "remove_friend", target)
+        }
+        .FriendsStartSharedRoom => { friends_start_shared_room(mut s, mut cmds) }
+        .FriendsInvite(id) => { friends_invite_to_room(mut s, id, mut cmds) }
         .FriendQuery(q) => { s.friends.query = move q }
         .FriendSearch => { friend_search(mut s) }
-        .FriendRequest(id) => { friend_action(mut s, "request", id, mut cmds) }
-        .FriendAccept(id) => { friend_action(mut s, "accept", id, mut cmds) }
+        .FriendRequest(id) => {
+            friend_action(mut s, "request", id, mut cmds)
+            if s.friends.add_result is .Some(u) {
+                s.friends.add_result = .Some(FriendUserResult { relation_status: "outgoing", ..u.clone() })
+            }
+        }
+        .FriendAccept(id) => {
+            friend_action(mut s, "accept", id, mut cmds)
+            if s.friends.add_result is .Some(u) {
+                s.friends.add_result = .Some(FriendUserResult { relation_status: "friends", ..u.clone() })
+            }
+        }
+        .FriendDecline(id) => { friend_action(mut s, "remove", id, mut cmds) }
         .FriendRemove(id) => { friend_action(mut s, "remove", id, mut cmds) }
-        .SwipeDir(d) => { s.settings.swipe_direction = d.clone(); cmds.save("youtify_swipe_direction", d.clone()) }
-        .OpenEditProfile => { if s.user is .Some(u) { s.settings.edit_name = u.name.clone(); s.settings.edit_avatar = u.avatar(); s.settings.show_profile = true } }
+        .SwipeDir(d) => {
+            s.settings.swipe_direction = d.clone()
+            s.settings.swipe_sheet = false
+            cmds.save("youtify_swipe_direction", d.clone())
+        }
+        .OpenEditProfile => { if s.user is .Some(u) { s.settings.edit_name = u.name.clone(); s.settings.edit_avatar = u.avatar(); s.settings.show_profile = true; s.settings.edit_sheet = true; s.settings.edit_mode = "" } }
         .ProfileNameInput(t) => { s.settings.edit_name = move t }
         .ProfileAvatarInput(t) => { s.settings.edit_avatar = move t }
         .SaveProfile => { save_profile(mut s, mut cmds) }
@@ -457,8 +848,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         .SendFeedback => { send_feedback(mut s, mut cmds) }
         .ToggleQuality => { s.settings.high_quality = !s.settings.high_quality; s.notify(if s.settings.high_quality { "High quality audio" } else { "Data saver audio" }) }
         .AddToQueue(video) => {
-            s.player.queue.push(video.clone())
-            if s.player.queue.len() == 1 { s.player.index = 0; s.player.queue_title = "Queue"; s.player.duration = parse_duration(video.duration) }
+            s.add_to_manual_queue(video.clone(), mut cmds)
             s.notify("Added \"${video.title}\" to queue")
             cmds.haptic(.Light)
             close_sheet(mut s)
@@ -481,6 +871,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             s.save_player(mut cmds)
             s.load_library(mut cmds)
             s.save_recent(mut cmds)
+            s.save_recent_tracks(mut cmds)
         }
         .ReturnApp => {}
     }
@@ -494,6 +885,7 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
     if s.booted && !s.loaded_liked { v.call("load_liked", "storage", "get", "[\"youtify_liked_playlists_v1\"]") { move r => .StorageLoaded("liked", r.ok, r.body.clone()) } }
     if s.booted && !s.loaded_pls { v.call("load_pls", "storage", "get", "[\"youtify_user_playlists_v1\"]") { move r => .StorageLoaded("pls", r.ok, r.body.clone()) } }
     if s.booted && !s.loaded_recent { v.call("load_recent", "storage", "get", "[\"youtify_recent_searches_v1\"]") { move r => .StorageLoaded("recent", r.ok, r.body.clone()) } }
+    if s.booted && !s.loaded_recent_tracks { v.call("load_rtracks", "storage", "get", "[\"youtify_recent_tracks_v1\"]") { move r => .StorageLoaded("recent_tracks", r.ok, r.body.clone()) } }
     if s.booted && !s.loaded_settings { v.call("load_settings", "storage", "get", "[\"youtify_swipe_direction\"]") { move r => .StorageLoaded("settings", r.ok, r.body.clone()) } }
 
     // Pending HTTP requests.
@@ -510,21 +902,52 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
         v.fetch("r$rid", request) { move rep => .Reply(rid, rep.ok, rep.status, rep.body.clone()) }
     }
 
-    // Audio engine: resolve the current track and listen to playback state.
+    // Audio engine: resolve the current track, extract dominant color, and listen to playback state.
     if s.player.queue.len() > 0 {
         let cur = s.player.current()
         if cur is .Some(video) {
-            if s.player.audio_url.len() == 0 && s.player.error.len() == 0 {
+            let art_url = video.art()
+            if art_url.len() > 0 && !s.has_artwork_color(art_url.clone()) {
+                let u = art_url.clone()
+                v.call("color_cur_${video.id}", "artwork", "dominant", "[${native.quoted(u.clone())}]") { move r => .ArtworkColor(u.clone(), r.ok, r.body.clone()) }
+            }
+            if s.player.audio_url.len() == 0 && s.player.error.len() == 0 && s.player.playing {
                 let want = video.id.clone()
-                let args = "[${native.quoted(want)},${native.quoted(video.title.clone())},${native.quoted(video.artist.clone())},${parse_duration(video.duration)}]"
-                v.call("resolve", "audio", "resolve", args) { move r => .Resolved(want.clone(), r.ok, r.body.clone()) }
+                let direct = video.direct_audio()
+                let args = "[${native.quoted(want)},${native.quoted(video.title.clone())},${native.quoted(video.artist.clone())},${parse_duration(video.duration)},${native.quoted(direct)}]"
+                v.call("resolve_${want}", "audio", "resolve", args) { move r => .Resolved(want.clone(), r.ok, r.body.clone()) }
             }
         }
         v.listen("audio_events", "audio", "state", "[]") { move r => .AudioTick(r.body.clone()) }
+        v.listen("audio_actions", "audio", "action", "[]") { move r => .MediaAction(r.body.clone()) }
     }
 
-    if s.room.room is .Some(_) {
+    // Extract dominant color for open Collection artwork.
+    if s.coll.open && s.coll.kind != "liked" && s.coll.kind != "mixes" && s.coll.kind != "albums" {
+        let coll_url = coll_color_url(s.coll)
+        if coll_url.len() > 0 && !s.has_artwork_color(coll_url.clone()) {
+            let u = coll_url.clone()
+            v.call("color_coll", "artwork", "dominant", "[${native.quoted(u.clone())}]") { move r => .ArtworkColor(u.clone(), r.ok, r.body.clone()) }
+        }
+    }
+
+    // Debounced live search suggestions (280ms).
+    let draft = s.search.input.trim().clone()
+    if s.tab == 1 && draft.len() >= 2 && draft != s.search.query && draft != s.search.suggest_for && !draft.ascii_lower_str().starts_with("http") {
+        v.after("sug_$draft", 280.0, .SuggestTick(draft))
+    }
+
+    // Real-time Listening Room SSE + polling fallback + owner heartbeat.
+    if s.room.room is .Some(room) {
+        let sse_url = "${API_BASE}/rooms/${percent_encode(room.code)}/events?memberId=${percent_encode(s.room.member_id)}"
+        v.listen("room_sse_${room.code}", "room_sse", sse_url, "[]") { move r => .RoomSse(r.body.clone()) }
         v.every("room_poll", 3000.0, .RoomPoll)
+        if s.is_room_owner() {
+            v.every("room_hb", 4000.0, .RoomHeartbeat)
+        }
+    }
+    if s.auth.show && s.auth.mode == "otp" && s.auth.resend_in > 0 {
+        v.every("otp_cd", 1000.0, .OtpTick)
     }
     if s.toast.len() > 0 {
         let tid = s.toast_id
@@ -537,33 +960,43 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
 
     v.col("root_layer", native.Style { flex: 1.0 }) { v =>
         v.stack("nav") { v =>
-        v.screen("main", native.Screen { header: false, background: BLACK }) { v =>
-            v.tabs("tabs", native.Tabs { tint: WHITE, bar: native.rgb(0x121212) }) { v =>
-                v.tab("home", native.Tab { title: "Home", symbol: "house.fill", icon: "home.png" }, s.tab == 0, .Tab(0)) { v => tab_page(s, 0, mut v) }
-                v.tab("search", native.Tab { title: "Search", symbol: "magnifyingglass", icon: "search.png" }, s.tab == 1, .Tab(1)) { v => tab_page(s, 1, mut v) }
-                v.tab("library", native.Tab { title: "Your Library", symbol: "music.note.list", icon: "library.png" }, s.tab == 2, .Tab(2)) { v => tab_page(s, 2, mut v) }
+            v.screen("main", native.Screen { header: false, background: BLACK }) { v =>
+                v.status_bar(.Light)
+                if s.player.show && !s.player.closing { v.on_back(.ClosePlayer) }
+                v.tabs("tabs", native.Tabs { tint: BLOOD_BRIGHT, bar: native.rgb(0x0E0507) }) { v =>
+                    v.tab("home", native.Tab { title: "Home", symbol: "house.fill", icon: "home.png" }, s.tab == 0, .Tab(0)) { v => tab_page(s, 0, mut v) }
+                    v.tab("search", native.Tab { title: "Search", symbol: "magnifyingglass", icon: "search.png" }, s.tab == 1, .Tab(1)) { v => tab_page(s, 1, mut v) }
+                    v.tab("library", native.Tab { title: "Your Library", symbol: "music.note.list", icon: "library.png" }, s.tab == 2, .Tab(2)) { v => tab_page(s, 2, mut v) }
+                }
+                if s.player.show { player_screen(s, mut v) }
             }
-        }
-        if s.settings.show_settings { v.screen("settings", native.Screen { title: "Settings", tint: WHITE, title_color: WHITE, bar: BLACK, background: BLACK }) { v => v.on_back(.CloseSettings); settings_screen(s, mut v) } }
-        if s.settings.show_profile { v.screen("profile", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseProfile); profile_screen(s, mut v) } }
-        if s.settings.show_taste { v.screen("taste", native.Screen { title: if s.settings.taste_step == 0 { "Choose artists" } else { "Choose podcasts" }, tint: WHITE, title_color: WHITE, bar: BLACK, background: BLACK }) { v => v.on_back(.TasteBack); taste_screen(s, mut v) } }
-        if s.settings.feedback { v.screen("feedback", native.Screen { title: "Send Feedback", tint: WHITE, title_color: WHITE, bar: BLACK, background: BLACK }) { v => v.on_back(.CloseFeedback); feedback_screen(s, mut v) } }
-        if s.friends.show { v.screen("friends", native.Screen { title: "Friends", tint: WHITE, title_color: WHITE, bar: BLACK, background: BLACK }) { v => v.on_back(.CloseFriends); friends_screen(s, mut v) } }
-        if s.auth.show { v.screen("auth", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseAuth); auth_screen(s, mut v) } }
-        if s.room.show { v.screen("room", native.Screen { header: false, background: native.rgb(0x161616) }) { v => v.on_back(.CloseRoomScreen); room_screen(s, mut v) } }
-        if s.player.show { v.screen("player", native.Screen { header: false, background: native.rgb(0x2D4046) }) { v => v.on_back(.ClosePlayer); player_screen(s, mut v) } }
-        if s.player.show_queue { v.screen("queue", native.Screen { presentation: .Sheet, background: native.rgb(0x1E1E1E) }) { v => v.on_back(.ToggleQueue); queue_sheet(s, mut v) } }
-        if s.room.sheet { v.screen("room_sheet", native.Screen { presentation: .Sheet, background: native.rgb(0x1E1E1E) }) { v => v.on_back(.CloseRoomSheet); room_sheet(s, mut v) } }
-        if s.room.join_sheet { v.screen("join_sheet", native.Screen { presentation: .Sheet, background: native.rgb(0x1E1E1E) }) { v => v.on_back(.CloseRoomSheet); join_room_sheet(s, mut v) } }
-        if s.room.show && s.room.invite_sheet { v.screen("room_invite", native.Screen { presentation: .Sheet, background: native.rgb(0x1E1E1E) }) { v => v.on_back(.CloseRoomInvite); room_invite_sheet(s, mut v) } }
-        if s.room.show && s.room.settings_sheet { v.screen("room_settings", native.Screen { presentation: .Sheet, background: native.rgb(0x1E1E1E) }) { v => v.on_back(.CloseRoomSettings); room_settings_sheet(s, mut v) } }
-        if s.room.show && s.room.add_sheet { v.screen("room_add", native.Screen { presentation: .Sheet, background: native.rgb(0x1E1E1E) }) { v => v.on_back(.CloseRoomAdd); room_add_sheet(s, mut v) } }
-        if s.sheet.len() > 0 {
-            v.screen("sheet", native.Screen { presentation: .Sheet, background: native.rgb(0x1E1E1E) }) { v =>
-                v.on_back(.CloseSheet)
-                sheet_draw(s, mut v)
+            if s.settings.show_settings { v.screen("settings", native.Screen { title: "Settings", tint: BLOOD_BRIGHT, title_color: WHITE, bar: BLACK, background: BLACK }) { v => v.on_back(.CloseSettings); settings_screen(s, mut v) } }
+            if s.settings.show_profile { v.screen("profile", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseProfile); profile_screen(s, mut v) } }
+            if s.settings.show_taste { v.screen("taste", native.Screen { title: if s.settings.taste_step == 0 { "Choose artists" } else { "Choose podcasts" }, tint: BLOOD_BRIGHT, title_color: WHITE, bar: BLACK, background: BLACK }) { v => v.on_back(.TasteBack); taste_screen(s, mut v) } }
+            if s.settings.feedback { v.screen("feedback", native.Screen { title: "Send Feedback", tint: BLOOD_BRIGHT, title_color: WHITE, bar: BLACK, background: BLACK }) { v => v.on_back(.CloseFeedback); feedback_screen(s, mut v) } }
+            if s.friends.show { v.screen("friends", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseFriends); friends_screen(s, mut v) } }
+            if s.friends.show && s.friends.add_sheet { v.screen("add_friend", native.Screen { presentation: .Sheet, background: SHEET_BG }) { v => v.on_back(.CloseAddFriend); add_friend_sheet(s, mut v) } }
+            if s.friends.show && s.friends.info_friend is .Some(f) { v.screen("friend_info", native.Screen { presentation: .Sheet, half: true, background: SHEET_BG }) { v => v.on_back(.CloseFriendInfo); friend_info_sheet(s, f, mut v) } }
+            if s.settings.show_profile && s.settings.edit_sheet { v.screen("profile_edit", native.Screen { presentation: .Sheet, half: true, background: SHEET_BG }) { v => v.on_back(.CloseProfileEdit); profile_edit_sheet(s, mut v) } }
+            if s.settings.show_profile && s.settings.profile_more_sheet { v.screen("profile_more", native.Screen { presentation: .Sheet, half: true, background: SHEET_BG }) { v => v.on_back(.CloseProfileMore); profile_more_sheet(s, mut v) } }
+            if s.settings.show_settings && s.settings.swipe_sheet { v.screen("swipe_sheet", native.Screen { presentation: .Sheet, half: true, background: SHEET_BG }) { v => v.on_back(.CloseSwipeSheet); swipe_direction_sheet(s, mut v) } }
+            if s.settings.update_dialog { v.screen("update_sheet", native.Screen { presentation: .Sheet, half: true, background: SHEET_BG }) { v => v.on_back(.CloseUpdateSheet); update_dialog_sheet(s, mut v) } }
+            if s.auth.show { v.screen("auth", native.Screen { header: false, presentation: .Modal, background: BLACK }) { v => v.on_back(.CloseAuth); auth_screen(s, mut v) } }
+            if s.room.show { v.screen("room", native.Screen { header: false, presentation: .Modal, background: CARD_BG }) { v => v.on_back(.CloseRoomScreen); room_screen(s, mut v) } }
+            if s.player.show_devices { v.screen("devices", native.Screen { presentation: .Sheet, half: true, background: SHEET_BG }) { v => v.on_back(.ToggleDevices); devices_sheet(s, mut v) } }
+            if s.player.show_queue { v.screen("queue", native.Screen { presentation: .Sheet, background: SHEET_BG }) { v => v.on_back(.ToggleQueue); queue_sheet(s, mut v) } }
+            if s.room.sheet { v.screen("room_sheet", native.Screen { presentation: .Sheet, background: SHEET_BG }) { v => v.on_back(.CloseRoomSheet); room_sheet(s, mut v) } }
+            if s.room.join_sheet { v.screen("join_sheet", native.Screen { presentation: .Sheet, background: SHEET_BG }) { v => v.on_back(.CloseRoomSheet); join_room_sheet(s, mut v) } }
+            if s.room.show && s.room.invite_sheet { v.screen("room_invite", native.Screen { presentation: .Sheet, background: SHEET_BG }) { v => v.on_back(.CloseRoomInvite); room_invite_sheet(s, mut v) } }
+            if s.room.show && s.room.settings_sheet { v.screen("room_settings", native.Screen { presentation: .Sheet, background: SHEET_BG }) { v => v.on_back(.CloseRoomSettings); room_settings_sheet(s, mut v) } }
+            if s.room.show && s.room.add_sheet { v.screen("room_add", native.Screen { presentation: .Sheet, background: SHEET_BG }) { v => v.on_back(.CloseRoomAdd); room_add_sheet(s, mut v) } }
+            if s.incoming_invite is .Some(inv) { v.screen("inc_invite", native.Screen { presentation: .Sheet, half: true, background: SHEET_BG }) { v => v.on_back(.DismissIncomingInvite); incoming_invite_sheet(s, inv, mut v) } }
+            if s.sheet.len() > 0 {
+                v.screen("sheet", native.Screen { presentation: .Sheet, background: SHEET_BG }) { v =>
+                    v.on_back(.CloseSheet)
+                    sheet_draw(s, mut v)
+                }
             }
-        }
         }
         if s.confirm_open { confirm_overlay(s, mut v) }
     }
@@ -577,6 +1010,12 @@ priv fn tab_page(s: State, tab: u64, mut v: native.View<Msg>) {
                 if tab == 0 { home_screen(s, mut v) }
                 else if tab == 1 { search_screen(s, mut v) }
                 else { library_screen(s, mut v) }
+            }
+            if tab == 1 && s.search.show_all_playlists {
+                v.screen("all_playlists", native.Screen { title: "Playlists · ${s.search.query}", tint: WHITE, title_color: WHITE, bar: BLACK, background: BLACK }) { v =>
+                    v.on_back(.CloseAllSearchPlaylists)
+                    search_all_playlists_screen(s, mut v)
+                }
             }
             if s.coll.open {
                 v.screen("collection", native.Screen { header: false, background: BLACK }) { v =>

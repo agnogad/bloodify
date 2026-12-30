@@ -3,86 +3,161 @@ namespace app
 pub fn collection_screen(s: State, mut v: native.View<Msg>) {
     let top = v.env.top
     let c = s.coll
-    let bg = if c.kind == "liked" { native.rgb(0x4527A0) } else { native.rgb(0x354044) }
+    let is_album_grid = c.kind == "mixes" || c.kind == "albums"
+    let art_for_color = coll_color_url(c)
+    let bg = if c.kind == "liked" {
+        native.rgb(0x6E0717)
+    } else if is_album_grid {
+        BLACK
+    } else {
+        s.artwork_color_for(art_for_color, native.rgb(0x4A0814)).mix(native.rgb(0x4A0612), 0.38)
+    }
+    let playing_this = s.player.playing && s.player.queue_title == c.title && c.title.len() > 0
+
     v.scroll("coll_scroll", native.Style { flex: 1.0, background: bg, gradient_to: BLACK, gradient_angle: 180.0, padding_bottom: 28.0 }) { v =>
         v.col("coll_inner", native.Style { padding_top: top }) { v =>
+            if !is_album_grid {
+                v.col("drip_top", native.Style { position: .Absolute, left: 0.0, right: 0.0, top: 0.0, width_pct: 100.0, overflow: .Hidden }) { v =>
+                    blood_drip_banner(mut v, "drips", v.env.width, 36.0)
+                }
+            }
             v.row("coll_top", native.Style { dir: .Row, align: .Center, justify: .Between, padding_left: 18.0, padding_right: 18.0, padding_top: 8.0, padding_bottom: 12.0 }) { v =>
-                v.col("back", native.Style { width: 32.0, height: 32.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+                v.col("back", native.Style { width: 32.0, height: 32.0, align: .Center, justify: .Center, press_opacity: 0.65, press_scale: 0.86 }) { v =>
                     v.on_press(.CloseColl)
                     icon(mut v, "i", "arrow_back", 22.0, WHITE)
                 }
-                v.col("more", native.Style { width: 32.0, height: 32.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
-                    if c.kind == "user" {
-                        if c.user_playlist is .Some(p) { v.on_press(.OpenPlaylistSettings(p.id.clone())) }
-                    } else { v.on_press(.OpenCollOptions) }
-                    icon(mut v, "i", "more_h", 21.0, WHITE)
+                if is_album_grid {
+                    v.lines("grid_title", c.title.clone(), 1, native.Style { flex: 1.0, font_size: 18.0, weight: .Heavy, color: WHITE, text_align: .Center })
+                    v.space("sp", native.Style { width: 32.0 })
+                } else {
+                    v.col("more", native.Style { width: 32.0, height: 32.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+                        if c.kind == "user" {
+                            if c.user_playlist is .Some(p) { v.on_press(.OpenPlaylistSettings(p.id.clone())) }
+                        } else { v.on_press(.OpenCollOptions) }
+                        icon(mut v, "i", "more_h", 21.0, WHITE)
+                    }
                 }
             }
-            v.col("hero", native.Style { gap: 0.0, padding_x: 18.0, padding_bottom: 12.0 }) { v =>
-                v.col("art_center", native.Style { align: .Center }) { v =>
-                    let art = coll_art(c)
-                    let size = 220.0
-                    if c.kind == "liked" {
-                        v.col("liked_art", native.Style { width: size, height: size, radius: 4.0, align: .Center, justify: .Center, background: native.rgb(0x450AF5), gradient_to: native.rgb(0x9BB8F0), gradient_angle: 135.0 }) { v =>
-                            icon(mut v, "h", "heart", 76.0, WHITE)
+            if is_album_grid {
+                v.col("album_grid", native.Style { padding_x: 16.0, padding_top: 6.0, gap: 12.0 }) { v =>
+                    let i = 0u64
+                    while i < c.albums.len() {
+                        v.row("ar_${i / 2}", native.Style { dir: .Row, gap: 12.0 }) { v =>
+                            let a1 = c.albums[i].clone()
+                            search_playlist_card(mut v, "ac_$i", a1.title.clone(), "Playlist · ${a1.artist}", a1.art(), false, .OpenAlbum(a1.clone()))
+                            if i + 1 < c.albums.len() {
+                                let a2 = c.albums[i + 1].clone()
+                                search_playlist_card(mut v, "ac_${i + 1}", a2.title.clone(), "Playlist · ${a2.artist}", a2.art(), false, .OpenAlbum(a2.clone()))
+                            } else {
+                                v.space("fill", native.Style { flex: 1.0 })
+                            }
+                        }
+                        i += 2
+                    }
+                }
+                return
+            }
+            v.row("find_bar", native.Style { dir: .Row, align: .Center, gap: 8.0, padding_left: 16.0, padding_right: 16.0, padding_bottom: 14.0 }) { v =>
+                v.row("find_box", native.Style { dir: .Row, align: .Center, flex: 1.0, height: 38.0, radius: 6.0, background: gray(0.14), padding_left: 8.0, padding_right: 4.0 }) { v =>
+                    icon(mut v, "i", "search", 18.0, WHITE)
+                    v.field("find", c.find_query.clone(), native.Field { placeholder: "Find in playlist", placeholder_color: gray(0.78), return_key: .Search, capitalize: .None, autocorrect: false, tint: GREEN }, native.Style { flex: 1.0, height: 38.0, font_size: 13.5, weight: .Semibold, color: WHITE }) { move t => .CollFind(move t) }
+                    if c.find_query.len() > 0 {
+                        v.col("clear", native.Style { width: 28.0, height: 28.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+                            v.on_press(.CollFind(""))
+                            icon(mut v, "c", "close", 17.0, WHITE)
+                        }
+                    }
+                }
+                v.col("sort", native.Style { height: 38.0, padding_x: 14.0, radius: 6.0, background: gray(0.14), align: .Center, justify: .Center, press_opacity: 0.7 }) { v =>
+                    v.on_press(.CollSortOpen)
+                    v.text("l", "Sort", native.Style { font_size: 13.0, weight: .Bold, color: if c.sort_mode != "default" { GREEN } else { WHITE } })
+                }
+            }
+            if c.find_query.len() == 0 {
+                v.col("hero", native.Style { gap: 0.0, padding_x: 18.0, padding_bottom: 12.0 }) { v =>
+                    let hero_sc = v.spring_from("hero_art_${c.title}", 0.92, 1.0, native.SMOOTH)
+                    let hero_op = v.spring_from("hero_op_${c.title}", 0.0, 1.0, native.SMOOTH)
+                    v.col("art_center", native.Style { align: .Center, scale: hero_sc, opacity: hero_op }) { v =>
+                        let art = coll_art(c)
+                        let size = 220.0
+                        if c.kind == "liked" {
+                            v.col("liked_art", native.Style { width: size, height: size, radius: 6.0, align: .Center, justify: .Center, background: BLOOD_DEEP, gradient_to: BLOOD_BRIGHT, gradient_angle: 135.0, border_width: 1.0, border_color: BLOOD_GLOSS.fade(0.35), shadow_y: 10.0, shadow_blur: 24.0, shadow_color: BLOOD_DEEP.fade(0.6) }) { v =>
+                                icon(mut v, "h", "heart", 76.0, ON_ACCENT)
+                            }
+                        } else {
+                            artwork(mut v, "cover", art, size, 4.0)
+                        }
+                    }
+                    v.space("gap1", native.Style { height: 24.0 })
+                    v.lines("title", c.title.clone(), 1, native.Style { font_size: 24.0, weight: .Heavy, color: WHITE, letter_spacing: -0.4, line_height: 29.0 })
+                    v.space("gap2", native.Style { height: 8.0 })
+                    if c.kind == "user" {
+                        if c.user_playlist is .Some(p) {
+                            if p.is_public {
+                                v.row("owner", native.Style { dir: .Row, align: .Center, gap: 8.0 }) { v =>
+                                    let uname = if s.user is .Some(u) { u.name.clone() } else { "User" }
+                                    let uav = if s.user is .Some(u) { u.avatar() } else { "" }
+                                    avatar(mut v, "av", uav, uname.clone(), 24.0)
+                                    v.text("n", uname, native.Style { font_size: 13.0, weight: .Bold, color: WHITE })
+                                }
+                                v.space("gap3", native.Style { height: 8.0 })
+                            }
+                        }
+                    }
+                    if c.kind == "user" {
+                        let is_pub = if c.user_playlist is .Some(p) { p.is_public } else { false }
+                        v.row("sub_row", native.Style { dir: .Row, align: .Center, gap: 6.0 }) { v =>
+                            icon(mut v, "i", if is_pub { "public" } else { "lock" }, 14.0, MUTED)
+                            v.text("sub", if c.subtitle.len() > 0 { c.subtitle.clone() } else { "${plural(c.tracks.len(), "song", "songs")}" }, native.Style { font_size: 12.0, color: MUTED })
                         }
                     } else {
-                        artwork(mut v, "cover", art, size, 4.0)
+                        v.lines("sub", if c.subtitle.len() > 0 { c.subtitle.clone() } else { "${plural(c.tracks.len(), "song", "songs")}" }, 2, native.Style { font_size: 12.0, color: MUTED, line_height: 16.0 })
                     }
-                }
-                v.space("gap1", native.Style { height: 24.0 })
-                v.lines("title", c.title.clone(), 1, native.Style { font_size: 24.0, weight: .Heavy, color: WHITE, letter_spacing: -0.4, line_height: 29.0 })
-                v.space("gap2", native.Style { height: 8.0 })
-                if c.kind == "user" {
-                    if c.user_playlist is .Some(p) {
-                        if p.is_public {
-                            v.row("owner", native.Style { dir: .Row, align: .Center, gap: 8.0 }) { v =>
-                                let uname = if s.user is .Some(u) { u.name.clone() } else { "User" }
-                                avatar(mut v, "av", "", uname.clone(), 24.0)
-                                v.text("n", uname, native.Style { font_size: 13.0, weight: .Bold, color: WHITE })
+                    v.space("gap4", native.Style { height: 14.0 })
+                    v.row("actions", native.Style { dir: .Row, align: .Center, gap: 4.0 }) { v =>
+                        let liked = c.kind == "liked" || (c.album is .Some(a) && s.is_liked_album(a.playlist_id))
+                        if c.kind == "album" {
+                            let lsc = v.spring("coll_like", if liked { 1.12 } else { 1.0 }, native.BOUNCY)
+                            v.col("like", native.Style { width: 38.0, height: 38.0, align: .Center, justify: .Center, scale: lsc, press_opacity: 0.55, press_scale: 0.84 }) { v =>
+                                v.on_press(.ToggleLikedAlbum)
+                                icon(mut v, "i", if liked { "heart" } else { "heart_o" }, 23.0, if liked { GREEN } else { WHITE })
                             }
-                            v.space("gap3", native.Style { height: 8.0 })
                         }
-                    }
-                }
-                if c.kind == "user" {
-                    let is_pub = if c.user_playlist is .Some(p) { p.is_public } else { false }
-                    v.row("sub_row", native.Style { dir: .Row, align: .Center, gap: 6.0 }) { v =>
-                        icon(mut v, "i", if is_pub { "public" } else { "lock" }, 14.0, MUTED)
-                        v.text("sub", if c.subtitle.len() > 0 { c.subtitle.clone() } else { "${plural(c.tracks.len(), "song", "songs")}" }, native.Style { font_size: 12.0, color: MUTED })
-                    }
-                } else {
-                    v.lines("sub", if c.subtitle.len() > 0 { c.subtitle.clone() } else { "${plural(c.tracks.len(), "song", "songs")}" }, 2, native.Style { font_size: 12.0, color: MUTED, line_height: 16.0 })
-                }
-                v.space("gap4", native.Style { height: 14.0 })
-                v.row("actions", native.Style { dir: .Row, align: .Center, gap: 4.0 }) { v =>
-                    let liked = c.kind == "liked" || (c.album is .Some(a) && s.is_liked_album(a.playlist_id))
-                    if c.kind == "album" {
-                        v.col("like", native.Style { width: 38.0, height: 38.0, align: .Center, justify: .Center, press_opacity: 0.5 }) { v =>
-                            v.on_press(.ToggleLikedAlbum)
-                            icon(mut v, "i", if liked { "heart" } else { "heart_o" }, 23.0, if liked { GREEN } else { WHITE })
+                        v.col("share", native.Style { width: 38.0, height: 38.0, align: .Center, justify: .Center, press_opacity: 0.55, press_scale: 0.86 }) { v =>
+                            v.on_press(.ShareColl)
+                            icon(mut v, "i", "share", 20.0, MUTED)
                         }
-                    }
-                    v.col("share", native.Style { width: 38.0, height: 38.0, align: .Center, justify: .Center, press_opacity: 0.5 }) { v =>
-                        v.on_press(.ShareColl)
-                        icon(mut v, "i", "share", 20.0, MUTED)
-                    }
-                    v.space("sp", native.Style { flex: 1.0 })
-                    v.col("shuffle", native.Style { width: 38.0, height: 38.0, align: .Center, justify: .Center, press_opacity: 0.5 }) { v =>
-                        if c.tracks.len() > 0 { v.on_press(.ShuffleCollection) }
-                        icon(mut v, "i", "shuffle", 23.0, MUTED)
-                    }
-                    v.col("play", native.Style { width: 52.0, height: 52.0, radius: 26.0, align: .Center, justify: .Center, background: if c.tracks.len() > 0 { GREEN } else { native.rgb(0x2A2A2A) }, press_opacity: 0.8, press_scale: 0.94 }) { v =>
-                        if c.tracks.len() > 0 { v.on_press(.PlayCollection(0)) }
-                        icon(mut v, "i", "play", 29.0, if c.tracks.len() > 0 { BLACK } else { MUTED })
+                        v.space("sp", native.Style { flex: 1.0 })
+                        v.col("shuffle", native.Style { width: 38.0, height: 38.0, align: .Center, justify: .Center, press_opacity: 0.55, press_scale: 0.86 }) { v =>
+                            if c.tracks.len() > 0 { v.on_press(.ShuffleCollection) }
+                            icon(mut v, "i", "shuffle", 23.0, MUTED)
+                        }
+                        let fab_sc = v.spring("coll_fab", if playing_this { 1.04 } else { 1.0 }, native.BOUNCY)
+                        v.col("play", native.Style { width: 52.0, height: 52.0, radius: 26.0, align: .Center, justify: .Center, background: if c.tracks.len() > 0 { GREEN } else { native.rgb(0x281014) }, scale: fab_sc, shadow_y: 4.0, shadow_blur: 14.0, shadow_color: GREEN.fade(0.45), press_opacity: 0.84, press_scale: 0.90 }) { v =>
+                            if c.tracks.len() > 0 {
+                                v.on_press(if playing_this { .TogglePlay } else { .PlayCollection(0) })
+                            }
+                            icon(mut v, "i", if playing_this { "pause" } else { "play" }, 29.0, if c.tracks.len() > 0 { ON_ACCENT } else { MUTED })
+                        }
                     }
                 }
             }
             v.col("tracks", native.Style { padding_top: 6.0 }) { v =>
                 if c.loading && c.tracks.len() == 0 {
-                    spinner_box(mut v, "spin", GREEN)
+                    for si in 0..8 {
+                        v.row("sk_$si", native.Style { dir: .Row, align: .Center, gap: 12.0, padding_x: 18.0, padding_y: 7.0 }) { v =>
+                            skeleton_box(mut v, "a", 48.0, 48.0, 4.0)
+                            v.col("l", native.Style { flex: 1.0, gap: 7.0 }) { v =>
+                                skeleton_box(mut v, "t", 180.0, 13.0, 4.0)
+                                skeleton_box(mut v, "s", 115.0, 10.0, 4.0)
+                            }
+                        }
+                    }
                 } else if c.error.len() > 0 && c.tracks.len() == 0 {
                     empty_state(mut v, "err", "Couldn't load this playlist", c.error.clone())
+                    v.col("retry_wrap", native.Style { padding_x: 40.0 }) { v =>
+                        ghost_button(mut v, "retry", "Retry", .RetryColl)
+                    }
                 } else if c.tracks.len() == 0 {
                     empty_state(mut v, "empty", if c.kind == "liked" { "Songs you like will appear here" } else { "This playlist is empty" }, if c.kind == "liked" { "Save songs by tapping the heart icon." } else { "Find something to listen to and add it." })
                     if c.kind == "user" || c.kind == "liked" {
@@ -91,18 +166,27 @@ pub fn collection_screen(s: State, mut v: native.View<Msg>) {
                         }
                     }
                 } else {
-                    let i = 0u64
-                    while i < c.tracks.len() {
-                        let video = c.tracks[i].clone()
-                        let liked = s.is_favorite(video.id.clone())
-                        track_row(mut v, "ct_${video.id}", i, video.clone(), liked, c.kind != "liked", .PlayCollection(i), .OpenSongSheet(video.clone()), .ToggleFavorite(video.clone()))
-                        i += 1
-                    }
-                    if c.loading {
-                        v.col("more_spin", native.Style { padding: 16.0, align: .Center }) { v => v.spinner("s", GREEN) }
-                    } else if c.has_more {
-                        v.col("more_btn", native.Style { padding_x: 18.0, padding_y: 12.0 }) { v =>
-                            ghost_button(mut v, "load_more", "Load more", .LoadMoreColl)
+                    let visible = c.visible_tracks()
+                    if c.find_query.len() > 0 && visible.len() == 0 {
+                        v.col("find_empty", native.Style { padding: 28.0, align: .Center }) { v =>
+                            v.text("t", "No matching songs in this playlist", native.Style { font_size: 13.5, color: MUTED, text_align: .Center })
+                        }
+                    } else {
+                        let i = 0u64
+                        while i < visible.len() {
+                            let video = visible[i].clone()
+                            let liked = s.is_favorite(video.id.clone())
+                            let is_cur = s.is_playing_video(video.id.clone())
+                            let unavail = c.kind == "liked" && s.is_video_unavailable(video.id.clone())
+                            track_row_state(mut v, "ct_${video.id}", i, video.clone(), liked, c.kind != "liked", is_cur, s.player.playing, unavail, .PlayCollection(i), .OpenSongSheet(video.clone()), .ToggleFavorite(video.clone()))
+                            i += 1
+                        }
+                        if c.loading {
+                            v.col("more_spin", native.Style { padding: 16.0, align: .Center }) { v => v.spinner("s", GREEN) }
+                        } else if c.has_more {
+                            v.col("more_btn", native.Style { padding_x: 18.0, padding_y: 12.0 }) { v =>
+                                ghost_button(mut v, "load_more", "Load more", .LoadMoreColl)
+                            }
                         }
                     }
                 }
@@ -111,11 +195,15 @@ pub fn collection_screen(s: State, mut v: native.View<Msg>) {
     }
 }
 
+pub fn coll_color_url(c: CollectionState) -> str {
+    if c.cover.len() > 0 { return c.cover.clone() }
+    if c.album is .Some(a) { return a.art() }
+    if c.user_playlist is .Some(p) { return p.art() }
+    if c.community is .Some(cp) { return cp.art() }
+    if c.tracks.len() > 0 { return c.tracks[0].art() }
+    ""
+}
+
 priv fn coll_art(c: CollectionState) -> str {
-    if c.cover.len() > 0 { return hd_art_url(c.cover.clone()) }
-    if c.album is .Some(a) { return hd_art_url(a.art()) }
-    if c.user_playlist is .Some(p) { return hd_art_url(p.art()) }
-    if c.community is .Some(cp) { return hd_art_url(cp.art()) }
-    if c.tracks.len() > 0 { return hd_art_url(c.tracks[0].art()) }
-    hd_art_url("")
+    hd_art_url(coll_color_url(c))
 }

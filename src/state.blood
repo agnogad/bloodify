@@ -15,6 +15,7 @@ pub struct Req {
 @derive(Eq, std.Json)
 pub struct PlayerState {
     queue: Vec<Video> = []
+    original_queue: Vec<Video> = []
     queue_title: str = ""
     index: u64 = 0
     playing: bool = false
@@ -25,11 +26,25 @@ pub struct PlayerState {
     resolve_id: str = ""
     ended_seen: bool = false
     shuffle: bool = false
+    shuffle_mode: str = "off"
     repeat: str = "off"
     show: bool = false
+    closing: bool = false
+    open_seq: u64 = 0
     show_queue: bool = false
+    show_devices: bool = false
     error: str = ""
     source: str = ""
+    manual_count: u64 = 0
+    seek_drag: bool = false
+    seek_base: f32 = 0.0
+    seek_frac: f32 = 0.0
+    drag_y: native.Hand = native.Hand {}
+    listened_ms: f32 = 0.0
+    last_tick_pos: f32 = 0.0
+    counted_id: str = ""
+    listener_paused: bool = false
+    last_drift_seek_ms: i64 = 0
 }
 
 pub fn PlayerState.current(p: PlayerState) -> Option<Video> {
@@ -41,6 +56,7 @@ pub fn PlayerState.current(p: PlayerState) -> Option<Video> {
 pub struct SearchState {
     input: str = ""
     query: str = ""
+    active: bool = false
     loading: bool = false
     error: str = ""
     results: Vec<Video> = []
@@ -48,8 +64,20 @@ pub struct SearchState {
     community: Vec<CommunityPlaylist> = []
     searched: bool = false
     recent: Vec<str> = []
+    recent_tracks: Vec<Video> = []
+    recent_expanded: bool = false
+    suggestions: Vec<str> = []
+    suggest_for: str = ""
     next_page_token: str = ""
     has_more: bool = false
+    // Dedicated PlaylistSearchResultsScreen ("Show all" playlists)
+    show_all_playlists: bool = false
+    all_albums: Vec<MusicAlbum> = []
+    all_community: Vec<CommunityPlaylist> = []
+    all_loading: bool = false
+    all_offset: u64 = 0
+    all_next_token: str = ""
+    all_has_more: bool = false
 }
 
 @derive(Eq, std.Json)
@@ -60,6 +88,7 @@ pub struct CollectionState {
     subtitle: str = ""
     cover: str = ""
     tracks: Vec<Video> = []
+    albums: Vec<MusicAlbum> = []
     loading: bool = false
     error: str = ""
     next_page_token: str = ""
@@ -68,6 +97,39 @@ pub struct CollectionState {
     user_playlist: Option<UserPlaylist> = .None
     community: Option<CommunityPlaylist> = .None
     liked: bool = false
+    find_query: str = ""
+    sort_mode: str = "default"
+    find_open: bool = false
+}
+
+pub fn CollectionState.visible_tracks(c: CollectionState) -> Vec<Video> {
+    let q = c.find_query.trim().ascii_lower_str()
+    let out: Vec<Video> = []
+    for v in c.tracks {
+        if q.len() == 0 || v.title.ascii_lower_str().contains(q) || v.artist.ascii_lower_str().contains(q) {
+            out.push(v.clone())
+        }
+    }
+    if c.sort_mode == "title" || c.sort_mode == "artist" {
+        let i = 1u64
+        while i < out.len() {
+            let item = out[i].clone()
+            let key = if c.sort_mode == "title" { item.title.ascii_lower_str() } else { item.artist.ascii_lower_str() }
+            let j = i.to_i64() - 1
+            while j >= 0 {
+                let prev_key = if c.sort_mode == "title" { out[j.to_u64()].title.ascii_lower_str() } else { out[j.to_u64()].artist.ascii_lower_str() }
+                if std.text.cmp(prev_key, key.clone()) is .Greater {
+                    out[(j + 1).to_u64()] = out[j.to_u64()].clone()
+                    j -= 1
+                } else {
+                    break
+                }
+            }
+            out[(j + 1).to_u64()] = item.clone()
+            i += 1
+        }
+    }
+    out
 }
 
 @derive(Eq, std.Json)
@@ -77,11 +139,14 @@ pub struct AuthState {
     purpose: str = "signup"
     email: str = ""
     password: str = ""
+    confirm_password: str = ""
     name: str = ""
     code: str = ""
     pending_email: str = ""
     verification_token: str = ""
     loading: bool = false
+    resending: bool = false
+    resend_in: u64 = 0
     error: str = ""
     message: str = ""
     dev_otp: str = ""
@@ -124,6 +189,20 @@ pub struct FriendsUi {
     query: str = ""
     results: Vec<FriendUserResult> = []
     searching: bool = false
+    busy_accept: Vec<str> = []
+    busy_remove: Vec<str> = []
+    inviting: Vec<str> = []
+    invited: Vec<str> = []
+    last_room_code: str = ""
+    starting_shared: bool = false
+    tab: u64 = 0
+    add_sheet: bool = false
+    add_query: str = ""
+    add_error: str = ""
+    add_searching: bool = false
+    add_result: Option<FriendUserResult> = .None
+    add_searched: bool = false
+    info_friend: Option<Friend> = .None
 }
 
 @derive(Eq, std.Json)
@@ -138,8 +217,22 @@ pub struct SettingsState {
     taste_selected: Vec<str> = []
     edit_name: str = ""
     edit_avatar: str = ""
+    edit_sheet: bool = false
+    edit_mode: str = ""
+    profile_more_sheet: bool = false
     feedback_email: str = ""
     feedback_message: str = ""
+    update_available: bool = false
+    update_tag: str = ""
+    update_version: str = ""
+    update_title: str = ""
+    update_url: str = ""
+    update_download: str = ""
+    update_notes: str = ""
+    update_checking: bool = false
+    update_checked: bool = false
+    update_dialog: bool = false
+    swipe_sheet: bool = false
 }
 
 @derive(Eq, std.Json)
@@ -150,6 +243,7 @@ pub struct PlaybackPersist {
     position: f32 = 0.0
     shuffle: bool = false
     repeat: str = "off"
+    manual_count: u64 = 0
 }
 
 @derive(Eq, std.Json)
@@ -162,6 +256,7 @@ pub struct State {
     loaded_pls: bool = false
     loaded_settings: bool = false
     loaded_recent: bool = false
+    loaded_recent_tracks: bool = false
     tab: u64 = 0
     next_req: u64 = 0
     reqs: Vec<Req> = []
@@ -174,6 +269,11 @@ pub struct State {
     room: RoomUi = RoomUi {}
     friends: FriendsUi = FriendsUi {}
     settings: SettingsState = SettingsState {}
+    incoming_invite: Option<IncomingRoomInvite> = .None
+    // Artwork color cache & availability
+    artwork_colors: Vec<ColorEntry> = []
+    unavailable_videos: Vec<str> = []
+    unavailable_playlists: Vec<str> = []
     // Home
     catalog: Vec<Video> = []
     recent: Vec<Video> = []
@@ -191,16 +291,22 @@ pub struct State {
     sheet: str = ""
     sheet_video: Option<Video> = .None
     sheet_playlist: Option<UserPlaylist> = .None
+    sheet_from_player: bool = false
     sheet_query: str = ""
     sheet_name: str = ""
     sheet_public: bool = false
     sheet_url: str = ""
     sheet_preview_name: str = ""
     sheet_preview_owner: str = ""
+    sheet_preview_cover: str = ""
     sheet_preview_count: u64 = 0
     sheet_preview_tracks: Vec<Video> = []
     sheet_loading: bool = false
     sheet_error: str = ""
+    // Batch Spotify import state
+    import_playlist_id: str = ""
+    import_pending_tracks: Vec<Video> = []
+    import_batch_cursor: u64 = 0
     // Toast
     toast: str = ""
     toast_id: u64 = 0
@@ -246,6 +352,65 @@ pub fn State.is_liked_album(s: State, id: str) -> bool {
     false
 }
 
+pub fn State.is_video_unavailable(s: State, id: str) -> bool {
+    for u in s.unavailable_videos { if u == id { return true } }
+    false
+}
+
+pub fn State.is_playlist_unavailable(s: State, id: str) -> bool {
+    for u in s.unavailable_playlists { if u == id { return true } }
+    false
+}
+
+pub fn State.artwork_color_for(s: State, url: str, fallback: native.Color) -> native.Color {
+    if url.len() == 0 { return fallback }
+    for e in s.artwork_colors {
+        if e.url == url && e.hex != 0 { return native.rgb(e.hex) }
+    }
+    fallback
+}
+
+pub fn State.has_artwork_color(s: State, url: str) -> bool {
+    if url.len() == 0 { return true }
+    for e in s.artwork_colors { if e.url == url { return true } }
+    false
+}
+
+pub fn State.set_artwork_color(mut s: State, url: str, hex: u32) {
+    if url.len() == 0 || hex == 0 { return }
+    for i in 0..s.artwork_colors.len() {
+        if s.artwork_colors[i].url == url {
+            s.artwork_colors[i].hex = hex
+            return
+        }
+    }
+    if s.artwork_colors.len() >= 80 {
+        let _ = s.artwork_colors.try_remove(0)
+    }
+    s.artwork_colors.push(ColorEntry { url: url.clone(), hex })
+}
+
+pub fn State.save_recent_tracks(s: State, mut cmds: native.Cmds<Msg>) {
+    cmds.save("youtify_recent_tracks_v1", std.json.encode(s.search.recent_tracks))
+}
+
+pub fn State.is_playing_video(s: State, id: str) -> bool {
+    if s.player.current() is .Some(cur) { return cur.id == id }
+    false
+}
+
+pub fn State.is_room_owner(s: State) -> bool {
+    if s.user is .Some(u) {
+        if s.room.room is .Some(r) { return u.id == r.owner_id }
+    }
+    false
+}
+
+pub fn State.is_room_listener(s: State) -> bool {
+    if s.room.room is .Some(_) { return !s.is_room_owner() }
+    false
+}
+
 pub fn State.queue_req(mut s: State, kind: str, url: str, method: str, body: str, token: bool, ref: str) {
     s.next_req += 1
     s.reqs.push(Req { id: s.next_req, kind: kind.clone(), url: url.clone(), method: method.clone(), body: body.clone(), token, ref: ref.clone() })
@@ -258,7 +423,7 @@ pub fn State.load_library(s: State, mut cmds: native.Cmds<Msg>) {
 }
 
 pub fn State.save_player(s: State, mut cmds: native.Cmds<Msg>) {
-    let p = PlaybackPersist { queue: s.player.queue.clone(), queue_title: s.player.queue_title.clone(), index: s.player.index, position: s.player.position, shuffle: s.player.shuffle, repeat: s.player.repeat.clone() }
+    let p = PlaybackPersist { queue: s.player.queue.clone(), queue_title: s.player.queue_title.clone(), index: s.player.index, position: s.player.position, shuffle: s.player.shuffle, repeat: s.player.repeat.clone(), manual_count: s.player.manual_count }
     cmds.save("youtify_playback_state_v1", std.json.encode(p))
 }
 
@@ -284,6 +449,7 @@ pub fn State.play_list(mut s: State, videos: Vec<Video>, start: u64, title: str,
     let idx = if start < videos.len() { start } else { 0 }
     let first = videos[idx].clone()
     s.player.queue = videos.clone()
+    s.player.original_queue = videos.clone()
     s.player.queue_title = title.clone()
     s.player.index = idx
     s.player.playing = true
@@ -294,9 +460,123 @@ pub fn State.play_list(mut s: State, videos: Vec<Video>, start: u64, title: str,
     s.player.resolve_id = ""
     s.player.ended_seen = false
     s.player.error = ""
+    s.player.manual_count = 0
+    s.player.seek_drag = false
+    s.player.listened_ms = 0.0
+    s.player.last_tick_pos = 0.0
+    s.player.counted_id = ""
+    s.player.listener_paused = false
+    if s.player.shuffle_mode == "smart" {
+        s.player.shuffle_mode = "off"
+        s.player.shuffle = false
+    }
     s.touch_recent(first.clone())
     s.save_player(mut cmds)
-    if !s.token.is_empty() { s.queue_req("played", "${API_BASE}/auth/played", "POST", "{\"videoId\":${native.quoted(first.id)}}", true, "") }
+}
+
+pub fn State.play_single_and_related(mut s: State, video: Video, title: str, mut cmds: native.Cmds<Msg>) {
+    s.play_list([video.clone()], 0, title, mut cmds)
+    if video.id.len() > 0 {
+        s.queue_req("related_tail", "${API_BASE}/youtube/related/${percent_encode(video.id)}", "GET", "", false, video.id.clone())
+    }
+}
+
+pub fn State.add_to_manual_queue(mut s: State, video: Video, mut cmds: native.Cmds<Msg>) {
+    if s.player.queue.len() == 0 {
+        s.play_list([video.clone()], 0, "Queue", mut cmds)
+        return
+    }
+    let insert_at = s.player.index + 1 + s.player.manual_count
+    let out: Vec<Video> = []
+    let inserted = false
+    for i in 0..s.player.queue.len() {
+        if i == insert_at {
+            out.push(video.clone())
+            inserted = true
+        }
+        out.push(s.player.queue[i].clone())
+    }
+    if !inserted { out.push(video.clone()) }
+    s.player.queue = move out
+    s.player.manual_count += 1
+    s.save_player(mut cmds)
+}
+
+pub fn State.clear_manual_queue(mut s: State, mut cmds: native.Cmds<Msg>) {
+    if s.player.manual_count == 0 { return }
+    let start = s.player.index + 1
+    let end = start + s.player.manual_count
+    let out: Vec<Video> = []
+    for i in 0..s.player.queue.len() {
+        if i < start || i >= end { out.push(s.player.queue[i].clone()) }
+    }
+    s.player.queue = move out
+    s.player.manual_count = 0
+    s.save_player(mut cmds)
+}
+
+pub fn State.cycle_shuffle_mode(mut s: State, mut cmds: native.Cmds<Msg>) {
+    let in_room = s.room.room is .Some(_)
+    if s.player.shuffle_mode == "off" {
+        s.player.shuffle_mode = "shuffle"
+        s.player.shuffle = true
+        if s.player.queue.len() > 2 {
+            s.player.original_queue = s.player.queue.clone()
+            let cur = s.player.index
+            let tail_start = cur + 1 + s.player.manual_count
+            if tail_start < s.player.queue.len() {
+                let tail: Vec<Video> = []
+                for i in tail_start..s.player.queue.len() { tail.push(s.player.queue[i].clone()) }
+                let n = tail.len()
+                let mult = if n % 2 != 0 { 3u64 } else if n % 3 != 0 { 5u64 } else { 7u64 }
+                let off = (cmds.time().to_u64() / 17 + 1) % n
+                let out: Vec<Video> = []
+                for i in 0..tail_start { out.push(s.player.queue[i].clone()) }
+                for i in 0..n { out.push(tail[(i * mult + off) % n].clone()) }
+                s.player.queue = move out
+            }
+        }
+        s.notify("Shuffle on")
+    } else if s.player.shuffle_mode == "shuffle" && !in_room {
+        s.player.shuffle_mode = "smart"
+        s.player.shuffle = true
+        if s.player.current() is .Some(cur) {
+            s.queue_req("smart_shuffle", "${API_BASE}/youtube/related/${percent_encode(cur.id)}", "GET", "", false, cur.id.clone())
+        }
+        s.notify("Smart Shuffle on")
+    } else {
+        s.player.shuffle_mode = "off"
+        s.player.shuffle = false
+        if s.player.original_queue.len() > 0 {
+            if s.player.current() is .Some(cur) {
+                let cur_id = cur.id.clone()
+                let manual: Vec<Video> = []
+                let mstart = s.player.index + 1
+                let mend = mstart + s.player.manual_count
+                for i in mstart..s.player.queue.len() {
+                    if i < mend { manual.push(s.player.queue[i].clone()) }
+                }
+                let restored: Vec<Video> = []
+                let new_idx = 0u64
+                for i in 0..s.player.original_queue.len() {
+                    let v = s.player.original_queue[i].clone()
+                    if v.id == cur_id {
+                        new_idx = restored.len()
+                        restored.push(v)
+                        for m in manual { restored.push(m.clone()) }
+                    } else {
+                        restored.push(v)
+                    }
+                }
+                if restored.len() > 0 {
+                    s.player.queue = move restored
+                    s.player.index = new_idx
+                }
+            }
+        }
+        s.notify("Shuffle off")
+    }
+    s.save_player(mut cmds)
 }
 
 pub fn State.start_current(mut s: State, mut cmds: native.Cmds<Msg>) {
@@ -310,6 +590,9 @@ pub fn State.start_current(mut s: State, mut cmds: native.Cmds<Msg>) {
         s.player.loading = true
         s.player.ended_seen = false
         s.player.error = ""
+        s.player.listened_ms = 0.0
+        s.player.last_tick_pos = 0.0
+        s.player.counted_id = ""
         s.touch_recent(video.clone())
         s.save_player(mut cmds)
     }
@@ -321,22 +604,22 @@ pub fn State.next_track(mut s: State, auto: bool, mut cmds: native.Cmds<Msg>) {
         s.start_current(mut cmds)
         return
     }
-    if s.player.shuffle && s.player.queue.len() > 1 {
-        let now = cmds.time()
-        let step = ((now / 1000) % (s.player.queue.len() - 1).to_i64()).to_u64() + 1
-        s.player.index = (s.player.index + step) % s.player.queue.len()
-    } else {
+    if s.player.manual_count > 0 && s.player.index + 1 < s.player.queue.len() {
         s.player.index += 1
-        if s.player.index >= s.player.queue.len() {
-            if s.player.repeat == "all" || !auto { s.player.index = 0 }
-            else {
-                s.player.index = s.player.queue.len() - 1
-                s.player.playing = false
-                s.player.position = s.player.duration
-                cmds.call("audio", "pause", "[]")
-                s.save_player(mut cmds)
-                return
-            }
+        s.player.manual_count -= 1
+        s.start_current(mut cmds)
+        return
+    }
+    s.player.index += 1
+    if s.player.index >= s.player.queue.len() {
+        if s.player.repeat == "all" || !auto { s.player.index = 0 }
+        else {
+            s.player.index = s.player.queue.len() - 1
+            s.player.playing = false
+            s.player.position = s.player.duration
+            cmds.call("audio", "pause", "[]")
+            s.save_player(mut cmds)
+            return
         }
     }
     s.start_current(mut cmds)
@@ -357,11 +640,18 @@ pub fn State.toggle_play(mut s: State, mut cmds: native.Cmds<Msg>) {
     if s.player.queue.len() == 0 { return }
     if s.player.playing {
         s.player.playing = false
+        if s.player.audio_url.len() > 0 { s.player.loading = false }
         cmds.call("audio", "pause", "[]")
     } else {
         s.player.playing = true
+        s.player.error = ""
         if s.player.audio_url.len() > 0 {
-            cmds.call("audio", "play", "[]")
+            if s.player.current() is .Some(v) {
+                let args = "[${native.quoted(v.id.clone())},${native.quoted(v.title.clone())},${native.quoted(v.artist.clone())},${native.quoted(v.art())},${s.player.position}]"
+                cmds.call("audio", "play", args)
+            } else {
+                cmds.call("audio", "play", "[]")
+            }
         }
     }
     s.save_player(mut cmds)

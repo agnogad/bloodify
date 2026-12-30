@@ -1,0 +1,21 @@
+namespace native
+
+test "shared frames clamp the endpoints and interpolate center offsets and corners" {
+    let a = SharedFrame { x: -50.0, y: 20.0, width: 20.0, height: 30.0, radius: 5.0 }
+    let b = SharedFrame { x: 50.0, width: 320.0, height: 450.0, radius: 25.0 }
+    assert a.toward(b, -0.1) == a
+    assert a.toward(b, 1.2) == b
+    assert a.toward(b, 0.5) == (SharedFrame { y: 10.0, width: 170.0, height: 240.0, radius: 15.0 })
+}
+
+test "a shared transition projects motion onto the selected direction" {
+    let e = SharedElement {}
+    e.drag(Drag { phase: .Lift, x: 10.0, speed_y: 2000.0 }, 0.0, 100.0, 0.0)
+    assert !e.expanded
+    e.drag(Drag { phase: .Lift, x: 10.0, speed_x: 500.0 }, 0.0, 100.0, 0.0)
+    assert e.expanded
+    e.drag(Drag { phase: .Lift, x: -100.0 }, 1.0, 0.0, 0.0)
+    assert e.expanded
+    e.toggle()
+    assert !e.expanded
+}

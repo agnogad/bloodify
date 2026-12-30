@@ -2,7 +2,7 @@ namespace app
 
 priv fn home_top(s: State, mut v: native.View<Msg>) {
     v.row("top", native.Style { dir: .Row, align: .Center, gap: 8.0, padding_left: 16.0, padding_right: 12.0, padding_top: 10.0, padding_bottom: 10.0 }) { v =>
-        v.col("avatar", native.Style { press_opacity: 0.6 }) { v =>
+        v.col("avatar", native.Style { press_opacity: 0.65, press_scale: 0.90 }) { v =>
             v.on_press(.OpenProfile)
             if s.user is .Some(u) { avatar(mut v, "a", u.avatar(), u.name.clone(), 34.0) }
             else { avatar(mut v, "a", "", "", 34.0) }
@@ -14,7 +14,13 @@ priv fn home_top(s: State, mut v: native.View<Msg>) {
                 }
             }
         })
-        v.col("friends", native.Style { width: 34.0, height: 34.0, radius: 8.0, align: .Center, justify: .Center, background: SURFACE, press_opacity: 0.6 }) { v =>
+        if s.settings.update_available {
+            v.col("update_btn", native.Style { width: 34.0, height: 34.0, radius: 8.0, align: .Center, justify: .Center, background: GREEN.fade(0.18), press_opacity: 0.65, press_scale: 0.88 }) { v =>
+                v.on_press(.OpenUpdateSheet)
+                icon(mut v, "i", "download", 19.0, GREEN)
+            }
+        }
+        v.col("friends", native.Style { width: 34.0, height: 34.0, radius: 8.0, align: .Center, justify: .Center, background: SURFACE, press_opacity: 0.65, press_scale: 0.88 }) { v =>
             v.on_press(.OpenFriends)
             icon(mut v, "i", "people", 19.0, WHITE)
             if s.friends.incoming.len() > 0 {
@@ -60,18 +66,19 @@ priv fn quick_grid(s: State, mut v: native.View<Msg>) {
 
 priv fn quick_cell(s: State, albums: Vec<MusicAlbum>, i: u64, key: str, mut v: native.View<Msg>) {
     if i == 0 {
-        v.row(key, native.Style { flex: 1.0, height: 56.0, dir: .Row, align: .Center, radius: 4.0, background: native.rgb(0x2A2A2A), overflow: .Hidden, press_opacity: 0.75 }) { v =>
+        v.row(key, native.Style { flex: 1.0, height: 56.0, dir: .Row, align: .Center, radius: 5.0, background: native.rgb(0x1E0B0F), border_width: 1.0, border_color: SEP, overflow: .Hidden, press_opacity: 0.8, press_scale: 0.96 }) { v =>
             v.on_press(.OpenLiked)
-            v.col("art", native.Style { width: 56.0, height: 56.0, align: .Center, justify: .Center, background: native.rgb(0x450AF5), gradient_to: native.rgb(0x9BB8F0), gradient_angle: 135.0 }) { v =>
-                icon(mut v, "h", "heart", 22.0, WHITE)
+            v.col("art", native.Style { width: 56.0, height: 56.0, align: .Center, justify: .Center, background: BLOOD_DEEP, gradient_to: BLOOD_BRIGHT, gradient_angle: 135.0 }) { v =>
+                icon(mut v, "h", "heart", 22.0, ON_ACCENT)
             }
             v.lines("t", "Liked Songs", 2, native.Style { flex: 1.0, padding_left: 9.0, padding_right: 8.0, font_size: 12.0, weight: .Bold, color: WHITE, line_height: 15.0 })
         }
     } else {
         let a = albums[i - 1].clone()
-        v.row(key, native.Style { flex: 1.0, height: 56.0, dir: .Row, align: .Center, radius: 4.0, background: native.rgb(0x2A2A2A), overflow: .Hidden, press_opacity: 0.75 }) { v =>
+        let unavail = s.is_playlist_unavailable(a.playlist_id.clone())
+        v.row(key, native.Style { flex: 1.0, height: 56.0, dir: .Row, align: .Center, radius: 5.0, background: native.rgb(0x1E0B0F), border_width: 1.0, border_color: SEP.fade(0.75), overflow: .Hidden, opacity: if unavail { 0.45 } else { 1.0 }, press_opacity: 0.8, press_scale: 0.96 }) { v =>
             v.on_press(.OpenAlbum(a.clone()))
-            v.image("art", a.art(), .Cover, native.Style { width: 56.0, height: 56.0, background: native.rgb(0x333333) })
+            v.image("art", a.art(), .Cover, native.Style { width: 56.0, height: 56.0, background: SURFACE })
             v.lines("t", a.title.clone(), 2, native.Style { flex: 1.0, padding_left: 9.0, padding_right: 8.0, font_size: 12.0, weight: .Bold, color: WHITE, line_height: 15.0 })
         }
     }
@@ -90,8 +97,11 @@ priv fn shelf(s: State, key: str, title_text: str, albums: Vec<MusicAlbum>, see_
 
 pub fn home_screen(s: State, mut v: native.View<Msg>) {
     let top = v.env.top
-    v.scroll("home_scroll", native.Style { flex: 1.0, background: BLACK, padding_bottom: 18.0 }) { v =>
+    v.scroll("home_scroll", native.Style { flex: 1.0, background: native.rgb(0x28060D), gradient_to: BLACK, gradient_angle: 180.0, padding_bottom: 18.0 }) { v =>
         v.col("inner", native.Style { padding_top: top }) { v =>
+            v.col("drip_top", native.Style { position: .Absolute, left: 0.0, right: 0.0, top: 0.0, width_pct: 100.0, overflow: .Hidden }) { v =>
+                blood_drip_banner(mut v, "drips", v.env.width, 32.0)
+            }
             home_top(s, mut v)
             quick_grid(s, mut v)
             shelf(s, "mixes", "Your top mixes", top_mix_albums(), .SeeAll("Your top mixes"), mut v)
@@ -103,8 +113,9 @@ pub fn home_screen(s: State, mut v: native.View<Msg>) {
             while i < rn {
                 let video = recent[i].clone()
                 let liked = s.is_favorite(video.id.clone())
+                let is_cur = s.is_playing_video(video.id.clone())
                 let key = "recent_${video.id}"
-                track_row(mut v, key, i, video.clone(), liked, true, .PlayRecent(i), .OpenSongSheet(video.clone()), .ToggleFavorite(video.clone()))
+                track_row_state(mut v, key, i, video.clone(), liked, true, is_cur, s.player.playing, false, .PlayRecent(i), .OpenSongSheet(video.clone()), .ToggleFavorite(video.clone()))
                 i += 1
             }
             section_heading(mut v, "trending", "Trending tracks", "See all", .SeeAll("Trending tracks"))
@@ -113,8 +124,9 @@ pub fn home_screen(s: State, mut v: native.View<Msg>) {
             while j < videos.len() {
                 let video = videos[j].clone()
                 let liked = s.is_favorite(video.id.clone())
+                let is_cur = s.is_playing_video(video.id.clone())
                 let key = "trend_${video.id}"
-                track_row(mut v, key, j, video.clone(), liked, true, .PlayCatalog(j), .OpenSongSheet(video.clone()), .ToggleFavorite(video.clone()))
+                track_row_state(mut v, key, j, video.clone(), liked, true, is_cur, s.player.playing, false, .PlayCatalog(j), .OpenSongSheet(video.clone()), .ToggleFavorite(video.clone()))
                 j += 1
             }
         }

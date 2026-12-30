@@ -1,0 +1,408 @@
+namespace layout
+
+fn valid(value: f32) -> bool {
+    value >= 0.0 && value <= 100000000.0
+}
+
+fn index(value: f32, limit: f32) -> bool {
+    valid(value) && value <= limit && value.to_u32().to_f32() == value
+}
+
+fn known(x: f32) -> bool { x >= -100000000.0 && x <= 100000000.0 }
+fn value(x: f32) -> f32 { if known(x) { x } else { 0.0 } }
+fn positive(x: f32) -> f32 { if x > 0.0 { x } else { 0.0 } }
+fn larger(x: f32, y: f32) -> f32 { if x > y { x } else { y } }
+fn prop(s: [f32], p: u64, k: u64, base: f32) -> f32 {
+    let flag = if k < 9 { k + 38 } else { k + 25 }
+    let n = value(s[p+k])
+    if s[p+flag] == 1.0 { n * base / 100.0 } else { n }
+}
+fn bound(s: [f32], p: u64, axis: u64, n: f32, base: f32) -> f32 {
+    let out = n
+    if known(s[p+6+axis]) {
+        let limit = prop(s,p,6+axis,base)
+        if out > limit { out = limit }
+    }
+    larger(out, positive(prop(s,p,4+axis,base)))
+}
+fn grow_factor(s: [f32], p: u64) -> f32 {
+    if known(s[p+9]) { positive(s[p+9]) } else { positive(s[p+11]) }
+}
+fn shrink_factor(s: [f32], p: u64) -> f32 {
+    if known(s[p+10]) { positive(s[p+10]) } else { positive(-s[p+11]) }
+}
+fn inset(f: [f32], node: u64, axis: u64) -> f32 {
+    f[node*10+4+axis] + f[node*10+6+axis]
+}
+fn loose_main() -> f32 { 3.0 }
+fn sizing_mode(s: [f32], w: [f32], parent: u64, child: u64) -> f32 {
+    let p = parent*64
+    let c = child*64
+    let cross = if s[p+13] >= 2.0 { 1u64 } else { 0u64 }
+    let align = if s[c+16] > 0.0 { s[c+16] } else { s[p+15] }
+    if s[c+18] == 1.0 { return 0.0 }
+    if align != 4.0 || s[c+51+cross] == 2.0 || s[c+53+cross] == 2.0 {
+        if (s[c+13] >= 2.0) == (cross == 0) && !known(s[c+2+cross]) && !(s[c+12] > 0.0) { return loose_main() }
+        return 0.0
+    }
+    let axis = (cross+1).to_f32()
+    if parent == 0 || known(s[p+2+cross]) || w[parent*16+15] == axis { axis } else { -axis }
+}
+fn available_main(s: [f32], w: [f32], f: [f32], node: u64, axis: u64) -> f32 {
+    let a = node*16
+    let p = node*64
+    let base = w[a+2+axis]
+    let outer = base-w[a+4+axis]-w[a+6+axis]
+    positive(bound(s,p,axis,outer,base)-inset(f,node,axis))
+}
+fn depends_on_container(s: [f32], p: u64) -> bool {
+    if s[p+12] > 0.0 || s[p+17] > 0.0 { return true }
+    for k in 40..46 {
+        if s[p+k] == 1.0 { return true }
+    }
+    for k in 47..55 {
+        if s[p+k] == 1.0 { return true }
+    }
+    false
+}
+fn intrinsic(s: [f32], mut w: [f32], mut f: [f32], node: u64, assigned: bool) {
+    let p = node*64
+    let a = node*16
+    let axis = if s[p+13] >= 2.0 { 0u64 } else { 1u64 }
+    let width = w[a+2]
+    for k in 0..4 {
+        f[node*10+4+k] = positive(prop(s,p,22+k,width)) + positive(s[p+34+k])
+        w[a+4+k] = prop(s,p,26+k,width)
+    }
+    let length = 0.0f32
+    let breadth = 0.0f32
+    let seen = false
+    let first = s[p].to_u64()
+    for j in 0..s[p+1].to_u64() {
+        let child = first+j
+        let b = child*16
+        if s[child*64+18] == 1.0 || s[child*64+19] == 1.0 { continue }
+        if seen { length += positive(s[p+21-axis]) }
+        seen = true
+        let size = w[b+axis]
+        if !known(s[p+2+axis]) && s[child*64+40+axis] == 1.0 {
+            let available = available_main(s,w,f,node,axis)
+            let n = prop(s,child*64,2+axis,available)
+            size = larger(inset(f,child,axis),bound(s,child*64,axis,n,available))
+        }
+        length += size + w[b+4+axis] + w[b+6+axis]
+        breadth = larger(breadth,w[b+1-axis] + w[b+5-axis] + w[b+7-axis])
+    }
+    if s[p+17] > 0.0 && w[a+11] > 0.0 { breadth = w[a+11] }
+    for k in 0..2 {
+        let content = if k == axis { length } else { breadth }
+        let n = larger(content, value(s[p+38+k])) + inset(f,node,k)
+        if known(s[p+2+k]) { n = prop(s,p,2+k,w[a+2+k]) }
+        w[a+k] = larger(inset(f,node,k),bound(s,p,k,n,w[a+2+k]))
+    }
+    if s[p+12] > 0.0 {
+        let stretch = w[a+15]
+        if !known(s[p+2]) && !known(s[p+3]) && (stretch > 0.0 || (assigned && stretch < 0.0)) {
+            let cross = if stretch == 1.0 || stretch == -1.0 { 0u64 } else { 1u64 }
+            let limit = w[a+2+cross]
+            let available = limit-w[a+4+cross]-w[a+6+cross]
+            let size = larger(inset(f,node,cross),bound(s,p,cross,available,limit))
+            w[a+cross] = size
+            w[a+1-cross] = if cross == 0 { size/s[p+12] } else { size*s[p+12] }
+        }
+        if known(s[p+2]) && !known(s[p+3]) { w[a+1] = w[a] / s[p+12] }
+        if known(s[p+3]) && !known(s[p+2]) { w[a] = w[a+1] * s[p+12] }
+    }
+}
+
+fn absolute(s: [f32], w: [f32], mut f: [f32], parent: u64, node: u64, width: f32, height: f32) {
+    let p = node*64
+    let a = node*16
+    for k in 0..2 {
+        let limit = if k == 0 { width } else { height }
+        let leading = prop(s,p,30+k,limit)+w[a+4+k]
+        let trailing = prop(s,p,32+k,limit)+w[a+6+k]
+        let n = w[a+k]
+        if !known(s[p+2+k]) && known(s[p+30+k]) && known(s[p+32+k]) { n = limit-leading-trailing }
+        n = bound(s,p,k,n,limit)
+        f[node*10+2+k] = larger(n,inset(f,node,k))
+    }
+    let has_width = known(s[p+2]) || (known(s[p+30]) && known(s[p+32]))
+    let has_height = known(s[p+3]) || (known(s[p+31]) && known(s[p+33]))
+    if s[p+12] > 0.0 && has_width != has_height {
+        if has_width { f[node*10+3] = larger(inset(f,node,1),bound(s,p,1,f[node*10+2]/s[p+12],height)) }
+        else { f[node*10+2] = larger(inset(f,node,0),bound(s,p,0,f[node*10+3]*s[p+12],width)) }
+    }
+    for k in 0..2 {
+        let limit = if k == 0 { width } else { height }
+        let leading = prop(s,p,30+k,limit)+w[a+4+k]
+        let trailing = prop(s,p,32+k,limit)+w[a+6+k]
+        let n = f[node*10+2+k]
+        let offset = leading
+        if !known(s[p+30+k]) {
+            if known(s[p+32+k]) {
+                offset = limit-trailing-n
+            } else {
+                let pp = parent*64
+                let main = (s[pp+13] >= 2.0) == (k == 0)
+                let align = if s[p+16] > 0.0 { s[p+16] } else { s[pp+15] }
+                let justify = s[pp+14]
+                let center = if main { justify == 1.0 || justify >= 4.0 } else { align == 2.0 }
+                let reverse = main && (s[pp+13] == 1.0 || s[pp+13] == 3.0)
+                let at_end = if main { (justify == 2.0) != reverse } else { align == 3.0 }
+                let available = limit-inset(f,parent,k)-leading-trailing-n
+                offset += f[parent*10+4+k]
+                if center { offset += available/2.0 } else if at_end { offset += available }
+            }
+        }
+        f[node*10+k] = offset
+    }
+}
+
+fn displacement(s: [f32], p: u64, axis: u64, limit: f32) -> f32 {
+    if known(s[p+30+axis]) { prop(s,p,30+axis,limit) } else { -prop(s,p,32+axis,limit) }
+}
+
+fn distribute(s: [f32], mut w: [f32], mut f: [f32], parent: u64, start: u64, end: u64, axis: u64, main: f32, cross: f32, origin: f32, gap: f32) {
+    let pp = parent*64
+    let reverse = s[pp+13] == 1.0 || s[pp+13] == 3.0
+    let before = if reverse { 2u64 } else { 0u64 }
+    let free = main
+    let grow = 0.0f32
+    let shrink = 0.0f32
+    let auto_count = 0.0f32
+    let count = 0.0f32
+    for j in start..end {
+        let p = j*64
+        let a = j*16
+        if w[a+9] == 0.0 { continue }
+        free -= w[a+8]+w[a+4+axis]+w[a+6+axis]
+        if count > 0.0 { free -= gap }
+        count += 1.0
+        grow += grow_factor(s,p)
+        shrink += shrink_factor(s,p)*w[a+8]
+        if s[p+51+axis] == 2.0 { auto_count += 1.0 }
+        if s[p+53+axis] == 2.0 { auto_count += 1.0 }
+    }
+    if count == 0.0 { return }
+    let remaining = free
+    let flex = (free > 0.0 && grow > 0.0) || (free < 0.0 && shrink > 0.0)
+    let passes = if flex { 2u64 } else { 0u64 }
+    for pass in 0..passes {
+        let available = remaining
+        let grow_total = larger(1.0,grow)
+        let shrink_total = shrink
+        for j in start..end {
+            let p = j*64
+            let a = j*16
+            if w[a+9] == 0.0 || (pass == 1 && w[a+14] == 1.0) { continue }
+            let basis = w[a+8]
+            let proposed = basis
+            if available > 0.0 { proposed += available * grow_factor(s,p) / grow_total }
+            if available < 0.0 && shrink_total > 0.0 { proposed += available * shrink_factor(s,p)*basis / shrink_total }
+            let n = larger(inset(f,j,axis),bound(s,p,axis,proposed,main))
+            if pass == 0 {
+                w[a+14] = 0.0
+                if n == proposed { continue }
+                w[a+14] = 1.0
+                grow -= grow_factor(s,p)
+                shrink -= shrink_factor(s,p)*basis
+            }
+            remaining -= n-basis
+            f[j*10+2+axis] = n
+        }
+    }
+    let auto_space = 0.0f32
+    if auto_count > 0.0 && remaining > 0.0 {
+        auto_space = remaining/auto_count
+        remaining = 0.0
+    }
+    let justify = s[pp+14]
+    let cursor = 0.0f32
+    let spacing = gap
+    if justify == 1.0 { cursor = remaining/2.0 }
+    if justify == 2.0 { cursor = remaining }
+    if remaining > 0.0 {
+        if justify == 3.0 && count > 1.0 { spacing += remaining/(count-1.0) }
+        if justify == 4.0 { cursor = remaining/count/2.0
+            spacing += cursor*2.0 }
+        if justify == 5.0 { cursor = remaining/(count+1.0)
+            spacing += cursor }
+    }
+    for j in start..end {
+        let a = j*16
+        if w[a+9] == 0.0 { continue }
+        let p = j*64
+        let n = f[j*10+2+axis]
+        let align = if s[p+16] > 0.0 { s[p+16] } else { s[pp+15] }
+        let available = cross-w[a+5-axis]-w[a+7-axis]
+        let auto_start = s[p+52-axis] == 2.0
+        let auto_end = s[p+54-axis] == 2.0
+        let other = w[a+1-axis]
+        if !known(s[p+3-axis]) {
+            if s[p+12] > 0.0 { other = if axis == 0 { n/s[p+12] } else { n*s[p+12] } }
+            else if align == 4.0 && !auto_start && !auto_end { other = available }
+            else if s[p+63] == 1.0 && other > available { other = available }
+        }
+        other = larger(inset(f,j,1-axis),bound(s,p,1-axis,other,w[a+3-axis]))
+        let offset = if align == 2.0 { (available-other)/2.0 } else if align == 3.0 { available-other } else { 0.0 }
+        if auto_start || auto_end {
+            offset = if !auto_start { 0.0 } else if auto_end { positive(available-other)/2.0 } else { positive(available-other) }
+        }
+        cursor += w[a+4+axis+before]
+        if s[p+51+axis+before] == 2.0 { cursor += auto_space }
+        f[j*10+axis] = f[parent*10+4+axis] + (if reverse { main-cursor-n } else { cursor }) + displacement(s,p,axis,main)
+        f[j*10+1-axis] = f[parent*10+5-axis] + origin + offset + w[a+5-axis] + displacement(s,p,1-axis,w[a+3-axis])
+        f[j*10+3-axis] = other
+        cursor += n + spacing + w[a+6+axis-before]
+        if s[p+53+axis-before] == 2.0 { cursor += auto_space }
+    }
+}
+
+fn arrange(s: [f32], mut w: [f32], mut f: [f32], node: u64, dependent: bool) {
+    let p = node*64
+    let first = s[p].to_u64()
+    let end = first+s[p+1].to_u64()
+    let axis = if s[p+13] >= 2.0 { 0u64 } else { 1u64 }
+    let main = positive(f[node*10+2+axis]-inset(f,node,axis))
+    let cross = positive(f[node*10+3-axis]-inset(f,node,1-axis))
+    f[node*10+8] = positive(f[node*10+2]-inset(f,node,0))
+    let gap = positive(s[p+21-axis])
+    let origin = 0.0f32
+    let lines = 0u64
+    let start = first
+    let extent = 0.0f32
+    let used = 0.0f32
+    let seen = false
+    for j in first..end {
+        let c = j*64
+        let a = j*16
+        let limit = if w[node*16+15] == loose_main() && s[c+40+axis] == 1.0 && s[c+18] != 1.0 {
+            available_main(s,w,f,node,axis)
+        } else { main }
+        if w[a+2+axis] != limit || w[a+3-axis] != cross || (w[a+15] < 0.0 && s[c+12] > 0.0) {
+            w[a+2+axis] = limit
+            w[a+3-axis] = cross
+            if dependent { intrinsic(s,mut w,mut f,j,true) }
+        }
+        w[a+9] = 0.0
+        w[a+10] = 0.0
+        if s[c+19] == 1.0 || w[node*16+10] == 1.0 {
+            w[a+10] = 1.0
+            for k in 0..4 { f[j*10+k] = 0.0 }
+            continue
+        }
+        if s[c+18] == 1.0 {
+            absolute(s,w,mut f,node,j,f[node*10+2],f[node*10+3])
+            continue
+        }
+        w[a+9] = 1.0
+        let basis = w[a+axis]
+        if known(s[c+8]) { basis = prop(s,c,8,main) }
+        else if s[c+11] > 0.0 && s[p+59] != 1.0 { basis = 0.0 }
+        w[a+8] = larger(inset(f,j,axis),bound(s,c,axis,basis,main))
+        f[j*10+2+axis] = w[a+8]
+        if s[p+17] == 0.0 {
+            seen = true
+            continue
+        }
+        let total = w[a+8]+w[a+4+axis]+w[a+6+axis]
+        if s[p+17] > 0.0 && seen && used+gap+total > main {
+            w[start*16+12] = j.to_f32()
+            w[start*16+13] = extent
+            lines += 1
+            origin += extent + positive(s[p+20+axis])
+            extent = 0.0
+            start = j
+            used = 0.0
+            seen = false
+        }
+        if seen { used += gap }
+        used += total
+        seen = true
+        extent = larger(extent,w[a+1-axis]+w[a+5-axis]+w[a+7-axis])
+    }
+    if !seen { return }
+    if s[p+17] == 0.0 {
+        distribute(s,mut w,mut f,node,first,end,axis,main,cross,0.0,gap)
+        return
+    }
+    w[node*16+11] = origin+extent
+    w[start*16+12] = end.to_f32()
+    w[start*16+13] = extent
+    lines += 1
+    let free = cross-origin-extent
+    let align = s[p+60]
+    let n = lines.to_f32()
+    let extra = if align == 4.0 { positive(free)/n } else { 0.0 }
+    let spacing = positive(s[p+20+axis])
+    origin = 0.0
+    if align == 2.0 { origin = free/2.0 }
+    if align == 3.0 { origin = free }
+    if align == 6.0 && lines > 1 { spacing += positive(free)/(n-1.0) }
+    if align == 7.0 {
+        origin = positive(free)/n/2.0
+        spacing += origin*2.0
+    }
+    if align == 8.0 {
+        origin = positive(free)/(n+1.0)
+        spacing += origin
+    }
+    start = first
+    for i in 0..lines {
+        let stop = w[start*16+12].to_u64()
+        let size = w[start*16+13]+extra
+        distribute(s,mut w,mut f,node,start,stop,axis,main,size,origin,gap)
+        origin += size+spacing
+        start = stop
+    }
+    if s[p+17] == 2.0 {
+        for j in first..end {
+            if w[j*16+9] == 0.0 { continue }
+            let k = j*10+1-axis
+            f[k] = cross+2.0*f[node*10+5-axis]-f[k]-f[k+2]
+        }
+    }
+}
+
+@export("bn_layout")
+pub fn layout(s: [f32], mut w: [f32], mut f: [f32], width: f32, height: f32) -> u32 {
+    let count = s.len/64
+    if count == 0 || count > 1000000 || s.len%64 != 0 || w.len < count*16 || f.len < count*10 || !valid(width) || !valid(height) { return 0 }
+    w[15] = 0.0
+    let dependent = false
+    let next = 1u64
+    for node in 0..count {
+        let p = node*64
+        if node >= next || !index(s[p],count.to_f32()) || !index(s[p+1],count.to_f32()) { return 0 }
+        if s[p+1] > 0.0 && s[p].to_u64() != next { return 0 }
+        if !dependent && depends_on_container(s,p) { dependent = true }
+        let first = next
+        next += s[p+1].to_u64()
+        if next > count { return 0 }
+        for child in first..next {
+            let mode = sizing_mode(s,w,node,child)
+            w[child*16+15] = mode
+        }
+        w[node*16+2] = width
+        w[node*16+3] = height
+        w[node*16+10] = 0.0
+        w[node*16+11] = 0.0
+    }
+    if s[19] == 1.0 {
+        for i in 0..count*10 { f[i] = 0.0 }
+        return 1
+    }
+    let passes = if dependent { 3u64 } else { 1u64 }
+    for pass in 0..passes {
+        for i in 0..count { intrinsic(s,mut w,mut f,count-1-i,false) }
+        f[0] = 0.0
+        f[1] = 0.0
+        f[2] = if known(s[2]) { w[0] } else { bound(s,0,0,width,width) }
+        f[3] = if known(s[3]) { w[1] } else { bound(s,0,1,height,height) }
+        f[2] = larger(f[2],inset(f,0,0))
+        f[3] = larger(f[3],inset(f,0,1))
+        for i in 0..count { arrange(s,mut w,mut f,i,dependent) }
+    }
+    1
+}

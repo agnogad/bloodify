@@ -1,0 +1,39 @@
+namespace native
+
+priv fn count_label(s: MachineCount) -> str {
+    if s.count < 2 { "waiting" } else { "ready" }
+}
+
+test "observed transitions reveal hidden state and count repetitions without changing the live test" {
+    for platform in [Platform.Ios, .Android] {
+        let t = Test.open_in<MachineCount, MachineAction>(MachineCount {}, Env { platform }, draw_machine, on_machine)
+        let r = Recorder {}
+        for _ in 0..4 { assert r.record(.Tap("increment")) }
+        assert r.record(.Tap("gone"))
+        assert t.machine(MachineCount {}, r, count_label) is .None
+        r.rewind()
+        if t.machine(MachineCount {}, r, count_label) is .Some(m) {
+            assert m.states.len() == 2 && m.states[0] == "waiting" && m.states[1] == "ready"
+            assert m.edges.len() == 3 && m.ambiguous
+            assert m.edges[0].start == 0 && m.edges[0].end == 0
+            assert m.edges[1].start == 0 && m.edges[1].end == 1
+            assert m.edges[2].hits == 2 && m.edges[2].step == .Tap("increment")
+        } else { assert false }
+        assert t.app.state.count == 0
+        assert t.machine(MachineCount {}, Recorder { cursor: 1 }, count_label) is .None
+        if t.machine(MachineCount {}, Recorder {}, count_label) is .Some(m) {
+            assert m.states.len() == 1 && m.edges.is_empty() && !m.ambiguous
+        } else { assert false }
+    }
+}
+
+struct MachineCount { count: u64 = 0 }
+enum MachineAction { Increment }
+
+priv fn draw_machine(_: MachineCount, mut v: View<MachineAction>) {
+    v.button("increment", "+", .Increment, Style {})
+}
+
+priv fn on_machine(mut s: MachineCount, move _: MachineAction, mut _: Cmds<MachineAction>) {
+    s.count += 1
+}
