@@ -909,6 +909,7 @@ pub fn apply_audio_tick(mut s: State, body: str, mut cmds: native.Cmds<Msg>) {
             }
         }
         s.player.last_tick_pos = st.position
+        apply_sponsor_skip(mut s, mut cmds)
         if st.position < s.player.duration - 1.0 { s.player.ended_seen = false }
         sync_lyrics_scroll(mut s, mut cmds)
     }
@@ -1550,6 +1551,7 @@ pub fn handle_storage(mut s: State, key: str, ok: bool, body: str, mut cmds: nat
                 s.player.loading = false
                 s.player.audio_url = ""
                 s.player.error = ""
+                ensure_sponsor_segments(mut s)
             }
         }
     } else if key == "favs" {
@@ -1650,6 +1652,22 @@ pub fn handle_storage(mut s: State, key: str, ok: bool, body: str, mut cmds: nat
                 let _ = flush_scrobble(mut s)
             }
         }
+    } else if key == "sponsor" {
+        s.loaded_sponsor = true
+        if ok && body.len() > 0 {
+            let p = std.json.decode<SponsorPersist>(body) catch { _ => SponsorPersist {} }
+            s.sponsor.enabled = p.enabled
+            s.sponsor.categories = p.categories.clone()
+            s.sponsor.skipped = p.skipped
+            s.sponsor.saved_ms = p.saved_ms
+            s.sponsor.video_id = ""
+            s.sponsor.req_ref = ""
+            s.sponsor.segments = []
+            s.sponsor.skipped_keys = []
+            s.sponsor.loading = false
+            s.sponsor.error = ""
+            ensure_sponsor_segments(mut s)
+        }
     }
     let _ = cmds
 }
@@ -1673,6 +1691,10 @@ pub fn handle_reply(mut s: State, id: u64, ok: bool, status: u32, body: str, mut
 
     if kind == "lyrics" {
         apply_lyrics_reply(mut s, ok, status, body, mut cmds)
+        return
+    }
+    if kind == "sponsor" {
+        apply_sponsor_reply(mut s, rref.clone(), ok, status, body, mut cmds)
         return
     }
     if kind == "scrobble" {

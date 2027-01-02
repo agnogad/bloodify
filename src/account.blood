@@ -353,6 +353,7 @@ pub fn settings_screen(s: State, mut v: native.View<Msg>) {
             settings_row(s, "history", "history", "Listening history", "${plural(s.search.recent_tracks.len(), "recent song", "recent songs")}", .OpenHistory, mut v)
             settings_row(s, "stats", "stats", "Listening stats", "${plural(s.stats.total_plays, "play", "plays")} · ${format_listen_time(s.stats.total_ms)}", .OpenStats, mut v)
             settings_row(s, "scrobbling", "scrobble", "Scrobbling", scrobble_status_label(s), .OpenScrobbling, mut v)
+            settings_row(s, "sponsorblock", "shield", "SponsorBlock", sponsor_status_label(s), .OpenSponsor, mut v)
             settings_row(s, "taste", "tune", "Personalize your music", "Choose artists and topics you love", .OpenTaste, mut v)
             settings_row(s, "friends", "people", "Friends", "Find friends and share music", .OpenFriends, mut v)
             settings_row(s, "quality", "devices", "High quality audio", if s.settings.high_quality { "Best available stream on Wi-Fi and cellular" } else { "Data saver mode" }, .ToggleQuality, mut v)

@@ -282,6 +282,12 @@ pub enum Msg {
     ScrobbleClearQueue
     ScrobbleTick
     OpenListenBrainz
+    // SponsorBlock
+    OpenSponsor
+    CloseSponsor
+    ToggleSponsor(bool)
+    ToggleSponsorCategory(str)
+    SponsorRetry
     // Player extras
     SleepTick
     AnimTick
@@ -1021,6 +1027,19 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         .ScrobbleClearQueue => { clear_scrobble_queue(mut s, mut cmds) }
         .ScrobbleTick => { let _ = flush_scrobble(mut s) }
         .OpenListenBrainz => { cmds.open_url("https://listenbrainz.org/settings/") }
+        .OpenSponsor => {
+            s.sponsor.show = true
+            s.sponsor.error = ""
+            s.downloads.show = false
+            s.history_open = false
+            s.stats.show = false
+            s.scrobble.show = false
+            s.settings.show_settings = false
+        }
+        .CloseSponsor => { s.sponsor.show = false }
+        .ToggleSponsor(on) => { toggle_sponsor(mut s, on, mut cmds) }
+        .ToggleSponsorCategory(cat) => { toggle_sponsor_category(mut s, cat, mut cmds) }
+        .SponsorRetry => { retry_sponsor_segments(mut s) }
         .SleepTick => { sleep_tick(mut s, mut cmds) }
         .AnimTick => { s.anim_tick = s.anim_tick + 1 }
         .SetSleepTimer(m) => { set_sleep_timer(mut s, m, mut cmds) }
@@ -1075,6 +1094,7 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
     if s.booted && !s.loaded_pins { v.call("load_pins", "storage", "get", "[\"youtify_pins_v1\"]") { move r => .StorageLoaded("pins", r.ok, r.body.clone()) } }
     if s.booted && !s.loaded_lyrics_font { v.call("load_lyrics_font", "storage", "get", "[\"youtify_lyrics_font_v1\"]") { move r => .StorageLoaded("lyrics_font", r.ok, r.body.clone()) } }
     if s.booted && !s.loaded_scrobble { v.call("load_scrobble", "storage", "get", "[\"youtify_scrobble_v1\"]") { move r => .StorageLoaded("scrobble", r.ok, r.body.clone()) } }
+    if s.booted && !s.loaded_sponsor { v.call("load_sponsor", "storage", "get", "[\"youtify_sponsorblock_v1\"]") { move r => .StorageLoaded("sponsor", r.ok, r.body.clone()) } }
 
     // Pending HTTP requests.
     for req in s.reqs {
@@ -1174,6 +1194,7 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
             if s.stats.show { v.screen("stats", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseStats); stats_screen(s, mut v) } }
             if s.stats.wrapped_open { v.screen("wrapped", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseWrapped); wrapped_screen(s, mut v) } }
             if s.scrobble.show { v.screen("scrobbling", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseScrobbling); scrobbling_screen(s, mut v) } }
+            if s.sponsor.show { v.screen("sponsor", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseSponsor); sponsor_screen(s, mut v) } }
             if s.settings.show_settings { v.screen("settings", native.Screen { title: "Settings", tint: BLOOD_BRIGHT, title_color: WHITE, bar: BLACK, background: BLACK }) { v => v.on_back(.CloseSettings); settings_screen(s, mut v) } }
             if s.settings.show_profile { v.screen("profile", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseProfile); profile_screen(s, mut v) } }
             if s.settings.show_taste { v.screen("taste", native.Screen { title: if s.settings.taste_step == 0 { "Choose artists" } else { "Choose podcasts" }, tint: BLOOD_BRIGHT, title_color: WHITE, bar: BLACK, background: BLACK }) { v => v.on_back(.TasteBack); taste_screen(s, mut v) } }

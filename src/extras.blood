@@ -1887,3 +1887,286 @@ pub fn scrobbling_screen(s: State, mut v: native.View<Msg>) {
         toast_overlay(s, bottom + 16.0, mut v)
     }
 }
+
+// ==================== SponsorBlock ====================
+
+pub fn sponsor_all_categories() -> Vec<str> {
+    ["sponsor", "intro", "outro", "selfpromo", "interaction", "music_offtopic", "preview", "filler"]
+}
+
+pub fn sponsor_category_label(cat: str) -> str {
+    if cat == "sponsor" { "Sponsor" }
+    else if cat == "intro" { "Intro" }
+    else if cat == "outro" { "Outro" }
+    else if cat == "selfpromo" { "Self-promotion" }
+    else if cat == "interaction" { "Interaction reminder" }
+    else if cat == "music_offtopic" { "Non-music section" }
+    else if cat == "preview" { "Preview / recap" }
+    else if cat == "filler" { "Filler" }
+    else { "Segment" }
+}
+
+pub fn sponsor_category_desc(cat: str) -> str {
+    if cat == "sponsor" { "Paid promotions and sponsor reads" }
+    else if cat == "intro" { "Intros, title cards and opening animation" }
+    else if cat == "outro" { "Outros, end cards and credits" }
+    else if cat == "selfpromo" { "Unpaid plugs, merch and channel promos" }
+    else if cat == "interaction" { "Like, comment and subscribe reminders" }
+    else if cat == "music_offtopic" { "Non-music parts inside a video" }
+    else if cat == "preview" { "Recaps and previews of other content" }
+    else if cat == "filler" { "Filler and off-topic tangents" }
+    else { "SponsorBlock segment" }
+}
+
+pub fn State.sponsor_category_on(s: State, cat: str) -> bool {
+    for c in s.sponsor.categories {
+        if c == cat { return true }
+    }
+    false
+}
+
+pub fn save_sponsor_settings(s: State, mut cmds: native.Cmds<Msg>) {
+    let p = SponsorPersist {
+        enabled: s.sponsor.enabled,
+        categories: s.sponsor.categories.clone(),
+        skipped: s.sponsor.skipped,
+        saved_ms: s.sponsor.saved_ms
+    }
+    cmds.save("youtify_sponsorblock_v1", std.json.encode(p))
+}
+
+pub fn State.reset_sponsor_track(mut s: State) {
+    s.sponsor.video_id = ""
+    s.sponsor.req_ref = ""
+    s.sponsor.segments = []
+    s.sponsor.skipped_keys = []
+    s.sponsor.loading = false
+    s.sponsor.error = ""
+}
+
+pub fn sponsor_api_url(s: State, video_id: str) -> str {
+    let cats = std.json.encode(s.sponsor.categories.clone())
+    "https://sponsor.ajay.app/api/skipSegments?videoID=${percent_encode(video_id)}&categories=${percent_encode(cats)}"
+}
+
+pub fn ensure_sponsor_segments(mut s: State) {
+    if !s.sponsor.enabled || s.sponsor.categories.len() == 0 { return }
+    let cur = s.player.current()
+    if cur is .None { return }
+    let video = cur.unwrap_or(Video {})
+    if video.id.len() == 0 || s.sponsor.video_id == video.id { return }
+    s.sponsor.video_id = video.id.clone()
+    s.sponsor.seq += 1
+    s.sponsor.req_ref = "${video.id}#${s.sponsor.seq}"
+    s.sponsor.segments = []
+    s.sponsor.skipped_keys = []
+    s.sponsor.loading = true
+    s.sponsor.error = ""
+    let url = sponsor_api_url(s, video.id.clone())
+    s.queue_req("sponsor", url, "GET", "", false, s.sponsor.req_ref.clone())
+}
+
+pub fn apply_sponsor_reply(mut s: State, req_ref: str, ok: bool, status: u32, body: str, mut cmds: native.Cmds<Msg>) {
+    if req_ref != s.sponsor.req_ref { return }
+    let cur = s.player.current()
+    if cur is .Some(video) {
+        if video.id != s.sponsor.video_id { return }
+    } else {
+        return
+    }
+    s.sponsor.loading = false
+    s.sponsor.skipped_keys = []
+    s.sponsor.segments = []
+    s.sponsor.error = ""
+    if status == 404 {
+        return
+    }
+    if !ok || status >= 400 {
+        s.sponsor.error = "Could not load SponsorBlock segments."
+        return
+    }
+    if body.len() == 0 { return }
+    let raw = std.json.decode<Vec<SponsorSegment>>(body) catch { _ => [] }
+    let out: Vec<SponsorSegment> = []
+    for seg in raw {
+        if seg.segment.len() < 2 { continue }
+        let start = seg.segment[0]
+        let end = seg.segment[1]
+        if end <= start { continue }
+        if !s.sponsor_category_on(seg.category.clone()) { continue }
+        out.push(seg.clone())
+    }
+    s.sponsor.segments = move out
+    let _ = cmds
+}
+
+pub fn apply_sponsor_skip(mut s: State, mut cmds: native.Cmds<Msg>) {
+    if !s.sponsor.enabled || !s.player.playing || s.sponsor.segments.len() == 0 { return }
+    let cur = s.player.current()
+    if cur is .None { return }
+    let video = cur.unwrap_or(Video {})
+    if video.id != s.sponsor.video_id { return }
+    let pos = s.player.position
+    for i in 0..s.sponsor.segments.len() {
+        let seg = s.sponsor.segments[i].clone()
+        if seg.segment.len() < 2 { continue }
+        let start = seg.segment[0]
+        let end = seg.segment[1]
+        if pos < start || pos >= end { continue }
+        let key = "${seg.category}:${start}:${end}"
+        let done = false
+        for k in s.sponsor.skipped_keys {
+            if k == key { done = true }
+        }
+        if done { continue }
+        s.sponsor.skipped_keys.push(key)
+        s.sponsor.skipped += 1
+        let saved = ((end - start) * 1000.0).to_u64()
+        s.sponsor.saved_ms += saved
+        s.player.position = end
+        s.player.last_tick_pos = end
+        s.player.ended_seen = false
+        cmds.call("audio", "seek", "[$end]")
+        s.notify("Skipped ${sponsor_category_label(seg.category.clone())}")
+        save_sponsor_settings(s, mut cmds)
+        return
+    }
+}
+
+pub fn toggle_sponsor(mut s: State, on: bool, mut cmds: native.Cmds<Msg>) {
+    s.sponsor.enabled = on
+    s.reset_sponsor_track()
+    save_sponsor_settings(s, mut cmds)
+    if on {
+        if s.sponsor.categories.len() == 0 {
+            s.notify("SponsorBlock on · pick categories")
+        } else {
+            s.notify("SponsorBlock on")
+            ensure_sponsor_segments(mut s)
+        }
+    } else {
+        s.notify("SponsorBlock off")
+    }
+}
+
+pub fn toggle_sponsor_category(mut s: State, cat: str, mut cmds: native.Cmds<Msg>) {
+    let out: Vec<str> = []
+    let had = false
+    for c in s.sponsor.categories {
+        if c == cat { had = true } else { out.push(c.clone()) }
+    }
+    if !had { out.push(cat.clone()) }
+    s.sponsor.categories = move out
+    s.sponsor.video_id = ""
+    s.sponsor.req_ref = ""
+    s.sponsor.segments = []
+    s.sponsor.skipped_keys = []
+    s.sponsor.loading = false
+    s.sponsor.error = ""
+    save_sponsor_settings(s, mut cmds)
+    ensure_sponsor_segments(mut s)
+}
+
+pub fn retry_sponsor_segments(mut s: State) {
+    s.sponsor.video_id = ""
+    s.sponsor.req_ref = ""
+    s.sponsor.segments = []
+    s.sponsor.skipped_keys = []
+    s.sponsor.loading = false
+    s.sponsor.error = ""
+    ensure_sponsor_segments(mut s)
+}
+
+pub fn sponsor_status_label(s: State) -> str {
+    if !s.sponsor.enabled { return "Off" }
+    if s.sponsor.categories.len() == 0 { return "Choose categories" }
+    if s.sponsor.skipped > 0 {
+        return "On · ${plural(s.sponsor.skipped, "skip", "skips")} · ${format_listen_time(s.sponsor.saved_ms)} saved"
+    }
+    "On · ${s.sponsor.categories.len()} categories"
+}
+
+pub fn sponsor_hero_status(s: State) -> str {
+    if !s.sponsor.enabled { return "Off · segments won't be skipped" }
+    if s.sponsor.categories.len() == 0 { return "Pick at least one category" }
+    if s.sponsor.loading { return "Checking the current track…" }
+    if s.sponsor.skipped > 0 {
+        return "${plural(s.sponsor.skipped, "segment", "segments")} skipped · ${format_listen_time(s.sponsor.saved_ms)} saved"
+    }
+    "On · watching for sponsor segments"
+}
+
+pub fn sponsor_screen(s: State, mut v: native.View<Msg>) {
+    let top = v.env.top
+    let bottom = v.env.bottom
+    let page_y = v.spring_from("sponsor_in_y", 16.0, 0.0, native.SMOOTH)
+    let page_o = v.spring_from("sponsor_in_o", 0.86, 1.0, native.SMOOTH)
+    let cats = sponsor_all_categories()
+    v.col("sponsor_root", native.Style { flex: 1.0, background: BLACK, padding_top: top, move_y: page_y, opacity: page_o }) { v =>
+        v.row("sponsor_head", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_left: 8.0, padding_right: 14.0, height: 54.0 }) { v =>
+            v.col("back", native.Style { width: 42.0, height: 42.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+                v.on_press(.CloseSponsor)
+                icon(mut v, "i", "arrow_back", 24.0, WHITE)
+            }
+            v.col("meta", native.Style { flex: 1.0, gap: 1.0 }) { v =>
+                v.text("t", "SponsorBlock", native.Style { font_size: 21.0, weight: .Heavy, color: WHITE })
+                v.text("s", "Skip sponsors, intros and outros", native.Style { font_size: 11.5, color: MUTED })
+            }
+        }
+        v.scroll("sponsor_scroll", native.Style { flex: 1.0, padding_bottom: bottom + 24.0 }) { v =>
+            v.col("sponsor_body", native.Style { padding_left: 16.0, padding_right: 16.0, gap: 12.0, padding_bottom: 24.0 }) { v =>
+                v.row("hero", native.Style { dir: .Row, align: .Center, gap: 12.0, padding: 16.0, radius: 12.0, background: CARD_BG, border_width: 1.0, border_color: SEP }) { v =>
+                    v.col("ic", native.Style { width: 46.0, height: 46.0, radius: 23.0, background: if s.sponsor.enabled { GREEN.fade(0.22) } else { SURFACE }, align: .Center, justify: .Center }) { v =>
+                        icon(mut v, "i", "shield", 24.0, if s.sponsor.enabled { BLOOD_BRIGHT } else { MUTED })
+                    }
+                    v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                        v.text("hero_t", "SponsorBlock", native.Style { font_size: 16.0, weight: .Heavy, color: WHITE })
+                        v.text("hero_s", sponsor_hero_status(s), native.Style { font_size: 12.0, color: if s.sponsor.enabled { GREEN } else { MUTED } })
+                    }
+                }
+                v.row("toggle_row", native.Style { dir: .Row, align: .Center, gap: 12.0, padding_x: 12.0, padding_y: 12.0, radius: 12.0, background: SURFACE, border_width: 1.0, border_color: SEP }) { v =>
+                    v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                        v.text("t", "Skip segments", native.Style { font_size: 14.5, weight: .Bold, color: WHITE })
+                        v.text("s", "Auto-skip community marked parts", native.Style { font_size: 11.5, color: MUTED })
+                    }
+                    v.switch("sponsor_switch", s.sponsor.enabled, GREEN) { on => .ToggleSponsor(on) }
+                }
+                v.row("stats", native.Style { dir: .Row, padding: 14.0, radius: 12.0, background: CARD_BG, border_width: 1.0, border_color: SEP, gap: 10.0 }) { v =>
+                    v.col("skipped", native.Style { flex: 1.0, gap: 1.0 }) { v =>
+                        v.text("n", "${s.sponsor.skipped}", native.Style { font_size: 20.0, weight: .Heavy, color: if s.sponsor.skipped > 0 { BLOOD_BRIGHT } else { WHITE } })
+                        v.text("l", "Segments skipped", native.Style { font_size: 11.0, color: MUTED })
+                    }
+                    v.col("saved", native.Style { flex: 1.0, gap: 1.0 }) { v =>
+                        v.text("n", format_listen_time(s.sponsor.saved_ms), native.Style { font_size: 20.0, weight: .Heavy, color: WHITE })
+                        v.text("l", "Time saved", native.Style { font_size: 11.0, color: MUTED })
+                    }
+                }
+                if s.sponsor.error.len() > 0 {
+                    v.row("error_card", native.Style { dir: .Row, align: .Center, gap: 10.0, padding: 12.0, radius: 10.0, background: SURFACE, border_width: 1.0, border_color: SEP }) { v =>
+                        v.text("m", s.sponsor.error.clone(), native.Style { flex: 1.0, font_size: 12.5, color: ORANGE, line_height: 17.0 })
+                        v.col("retry", native.Style { padding_x: 12.0, padding_y: 7.0, radius: 15.0, background: FIELD_BG, press_opacity: 0.7 }) { v =>
+                            v.on_press(.SponsorRetry)
+                            v.text("l", "Retry", native.Style { font_size: 12.0, weight: .Bold, color: GREEN })
+                        }
+                    }
+                }
+                v.text("sec_cats", "Categories to skip", native.Style { font_size: 12.0, weight: .Bold, color: MUTED, padding_top: 4.0 })
+                v.col("cat_list", native.Style { gap: 4.0 }) { v =>
+                    for cat in cats {
+                        let on = s.sponsor_category_on(cat.clone())
+                        v.row("cat_${cat}", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_x: 10.0, padding_y: 10.0, radius: 10.0, background: if on { GREEN.fade(0.14) } else { CARD_BG }, border_width: 1.0, border_color: if on { BLOOD_DEEP } else { SEP.fade(0.65) }, press_opacity: 0.68 }) { v =>
+                            v.on_press(.ToggleSponsorCategory(cat.clone()))
+                            icon(mut v, "c", if on { "check_circle" } else { "circle" }, 20.0, if on { GREEN } else { MUTED })
+                            v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                                v.text("t", sponsor_category_label(cat.clone()), native.Style { font_size: 14.0, weight: if on { .Bold } else { .Medium }, color: WHITE })
+                                v.text("s", sponsor_category_desc(cat.clone()), native.Style { font_size: 11.0, color: MUTED })
+                            }
+                        }
+                    }
+                }
+                v.text("hint", "Segments come from the community SponsorBlock database and are skipped only while this app is playing. No account is needed.", native.Style { font_size: 11.5, color: MUTED, line_height: 17.0 })
+            }
+        }
+        toast_overlay(s, bottom + 16.0, mut v)
+    }
+}

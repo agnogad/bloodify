@@ -173,6 +173,36 @@ pub struct ScrobbleUi {
 }
 
 @derive(Eq, std.Json)
+pub struct SponsorSegment {
+    segment: Vec<f32> = []
+    category: str = ""
+}
+
+@derive(Eq, std.Json)
+pub struct SponsorPersist {
+    enabled: bool = false
+    categories: Vec<str> = ["sponsor", "intro", "outro", "selfpromo", "interaction", "music_offtopic"]
+    skipped: u64 = 0
+    saved_ms: u64 = 0
+}
+
+@derive(Eq, std.Json)
+pub struct SponsorUi {
+    show: bool = false
+    enabled: bool = false
+    categories: Vec<str> = ["sponsor", "intro", "outro", "selfpromo", "interaction", "music_offtopic"]
+    skipped: u64 = 0
+    saved_ms: u64 = 0
+    video_id: str = ""
+    req_ref: str = ""
+    seq: u64 = 0
+    segments: Vec<SponsorSegment> = []
+    skipped_keys: Vec<str> = []
+    loading: bool = false
+    error: str = ""
+}
+
+@derive(Eq, std.Json)
 pub struct LyricsReply {
     @std.Json(rename_all: "camelCase") synced_lyrics: Option<str> = .None
     plain_lyrics: Option<str> = .None
@@ -410,6 +440,7 @@ pub struct State {
     loaded_downloads: bool = false
     loaded_stats: bool = false
     loaded_scrobble: bool = false
+    loaded_sponsor: bool = false
     loaded_lyrics: bool = false
     loaded_pins: bool = false
     loaded_lyrics_font: bool = false
@@ -436,6 +467,7 @@ pub struct State {
     lyrics_cache: Vec<LyricsCacheEntry> = []
     stats: StatsState = StatsState {}
     scrobble: ScrobbleUi = ScrobbleUi {}
+    sponsor: SponsorUi = SponsorUi {}
     history_open: bool = false
     incoming_invite: Option<IncomingRoomInvite> = .None
     // Artwork color cache & availability
@@ -643,6 +675,7 @@ pub fn State.play_list(mut s: State, videos: Vec<Video>, start: u64, title: str,
     s.player.counted_id = ""
     s.player.scrobble_id = ""
     s.player.listener_paused = false
+    s.reset_sponsor_track()
     if s.player.shuffle_mode == "smart" {
         s.player.shuffle_mode = "off"
         s.player.shuffle = false
@@ -652,6 +685,7 @@ pub fn State.play_list(mut s: State, videos: Vec<Video>, start: u64, title: str,
         s.save_player(mut cmds)
         return
     }
+    ensure_sponsor_segments(mut s)
     s.touch_recent(first.clone())
     push_recent_track(mut s, first.clone(), mut cmds)
     s.save_player(mut cmds)
@@ -878,6 +912,7 @@ pub fn State.start_current(mut s: State, mut cmds: native.Cmds<Msg>) {
         s.player.last_tick_pos = 0.0
         s.player.counted_id = ""
         s.player.scrobble_id = ""
+        s.reset_sponsor_track()
         if s.downloads.offline_mode && video.direct_audio().len() == 0 && s.download_path(video.id).len() == 0 {
             s.player.playing = false
             s.player.loading = false
@@ -886,6 +921,7 @@ pub fn State.start_current(mut s: State, mut cmds: native.Cmds<Msg>) {
             s.save_player(mut cmds)
             return
         }
+        ensure_sponsor_segments(mut s)
         s.touch_recent(video.clone())
         push_recent_track(mut s, video.clone(), mut cmds)
         s.save_player(mut cmds)

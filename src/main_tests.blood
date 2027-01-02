@@ -1473,3 +1473,171 @@ test "scrobble settings and offline queue restore and flush on load" {
     assert t.app.state.scrobble.queue.len() == 0
     assert t.app.state.scrobble.sent == 4
 }
+
+test "sponsorblock settings open, toggle and pick categories" {
+    let s = initial_state()
+    s.settings.show_settings = true
+    let v = Video { id: "sb1", title: "Sponsor Test", artist: "Artist", duration: "3:00" }
+    s.player.queue = [v.clone()]
+    s.player.index = 0
+    s.player.duration = 180.0
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    let st = "root_layer/nav/settings/settings_root/settings_scroll/set_body"
+    assert t.has("${st}/sponsorblock")
+    assert t.text("${st}/sponsorblock/m/s") == "Off"
+    t.tap("${st}/sponsorblock")
+    assert t.app.state.sponsor.show
+    let sb = "root_layer/nav/sponsor/sponsor_root/sponsor_scroll/sponsor_body"
+    assert t.has(sb)
+    assert t.text("${sb}/hero/m/hero_s") == "Off · segments won't be skipped"
+    assert t.app.state.sponsor.categories.len() == 6
+    t.tap("${sb}/cat_list/cat_intro")
+    assert t.app.state.sponsor.categories.len() == 5
+    assert t.called("storage", "set").contains("youtify_sponsorblock_v1")
+    t.flip("${sb}/toggle_row/sponsor_switch", true)
+    assert t.app.state.sponsor.enabled
+    assert t.app.state.toast == "SponsorBlock on"
+    let fetch = t.called("http", "fetch")
+    assert fetch.contains("sponsor.ajay.app/api/skipSegments?videoID=sb1")
+    assert fetch.contains("categories=%5B%22sponsor%22")
+    assert t.text("${sb}/hero/m/hero_s") == "Checking the current track…"
+    t.tap("root_layer/nav/sponsor/sponsor_root/sponsor_head/back")
+    assert !t.app.state.sponsor.show
+}
+
+test "sponsorblock skips marked segments during playback" {
+    let s = initial_state()
+    s.sponsor.enabled = true
+    s.sponsor.video_id = "sb2"
+    s.sponsor.req_ref = "sb2"
+    s.sponsor.loading = true
+    s.queue_req("sponsor", "https://sponsor.ajay.app/api/skipSegments?videoID=sb2", "GET", "", false, "sb2")
+    let v = Video { id: "sb2", title: "Sponsor Song", artist: "Artist", duration: "3:00" }
+    s.player.queue = [v.clone()]
+    s.player.index = 0
+    s.player.playing = true
+    s.player.loading = false
+    s.player.audio_url = "https://example.com/sb2.m4a"
+    s.player.duration = 180.0
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    assert t.called("http", "fetch").contains("sponsor.ajay.app/api/skipSegments?videoID=sb2")
+    t.reply("http", 200, "[{\"segment\":[10.0,45.0],\"category\":\"sponsor\",\"UUID\":\"u1\",\"actionType\":\"skip\"},{\"segment\":[80.0,85.0],\"category\":\"music_offtopic\",\"UUID\":\"u2\",\"actionType\":\"skip\"}]")
+    assert !t.app.state.sponsor.loading
+    assert t.app.state.sponsor.segments.len() == 2
+    assert t.app.state.sponsor.error == ""
+    t.emit("audio", "state", "{\"playing\":true,\"position\":12.0,\"duration\":180.0,\"ended\":false,\"loading\":false,\"error\":\"\"}")
+    assert t.app.state.player.position == 45.0
+    assert t.called("audio", "seek").contains("45")
+    assert t.app.state.sponsor.skipped == 1
+    assert t.app.state.sponsor.saved_ms == 35000
+    assert t.app.state.toast == "Skipped Sponsor"
+    assert t.called("storage", "set").contains("youtify_sponsorblock_v1")
+    t.emit("audio", "state", "{\"playing\":true,\"position\":13.0,\"duration\":180.0,\"ended\":false,\"loading\":false,\"error\":\"\"}")
+    assert t.app.state.sponsor.skipped == 1
+    t.emit("audio", "state", "{\"playing\":true,\"position\":82.0,\"duration\":180.0,\"ended\":false,\"loading\":false,\"error\":\"\"}")
+    assert t.app.state.player.position == 85.0
+    assert t.app.state.sponsor.skipped == 2
+    assert t.app.state.sponsor.saved_ms == 40000
+}
+
+test "sponsorblock stays off and does not skip when disabled" {
+    let s = initial_state()
+    let v = Video { id: "sb3", title: "Plain Song", artist: "Artist", duration: "3:00" }
+    s.player.queue = [v.clone()]
+    s.player.index = 0
+    s.player.playing = true
+    s.player.loading = false
+    s.player.audio_url = "https://example.com/sb3.m4a"
+    s.player.duration = 180.0
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    assert t.called("http", "fetch") == ""
+    t.emit("audio", "state", "{\"playing\":true,\"position\":12.0,\"duration\":180.0,\"ended\":false,\"loading\":false,\"error\":\"\"}")
+    assert t.app.state.sponsor.skipped == 0
+    assert t.called("audio", "seek") == ""
+}
+
+test "sponsorblock handles server errors and empty responses" {
+    let s = initial_state()
+    s.sponsor.show = true
+    s.sponsor.enabled = true
+    s.sponsor.video_id = "sb4"
+    s.sponsor.req_ref = "sb4"
+    s.sponsor.loading = true
+    s.queue_req("sponsor", "https://sponsor.ajay.app/api/skipSegments?videoID=sb4", "GET", "", false, "sb4")
+    let v = Video { id: "sb4", title: "Error Song", artist: "Artist", duration: "3:00" }
+    s.player.queue = [v.clone()]
+    s.player.index = 0
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    let sb = "root_layer/nav/sponsor/sponsor_root/sponsor_scroll/sponsor_body"
+    t.reply("http", 500, "boom")
+    assert t.app.state.sponsor.error == "Could not load SponsorBlock segments."
+    assert t.app.state.sponsor.segments.len() == 0
+    assert t.text("${sb}/error_card/m") == "Could not load SponsorBlock segments."
+    t.tap("${sb}/error_card/retry")
+    assert t.app.state.sponsor.error == ""
+    assert t.app.state.sponsor.loading
+    let fetch = t.called("http", "fetch")
+    assert fetch.contains("videoID=sb4")
+    t.reply("http", 404, "Not Found")
+    assert t.app.state.sponsor.error == ""
+    assert !t.app.state.sponsor.loading
+    assert t.app.state.sponsor.segments.len() == 0
+    assert !t.has("${sb}/error_card")
+}
+
+test "sponsorblock settings restore and fetch for the restored track" {
+    let s = initial_state()
+    s.booted = true
+    s.loaded_auth = true
+    s.loaded_player = true
+    s.loaded_favs = true
+    s.loaded_liked = true
+    s.loaded_pls = true
+    s.loaded_settings = true
+    s.loaded_recent = true
+    s.loaded_recent_tracks = true
+    s.loaded_downloads = true
+    s.loaded_stats = true
+    s.loaded_lyrics = true
+    s.loaded_pins = true
+    s.loaded_lyrics_font = true
+    s.loaded_scrobble = true
+    let v = Video { id: "sb5", title: "Restored Sponsor Song", artist: "Artist", duration: "3:00" }
+    s.player.queue = [v.clone()]
+    s.player.index = 0
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.reply("storage", 200, "{\"enabled\":true,\"categories\":[\"sponsor\",\"intro\"],\"skipped\":4,\"saved_ms\":125000}")
+    assert t.app.state.loaded_sponsor
+    assert t.app.state.sponsor.enabled
+    assert t.app.state.sponsor.categories.len() == 2
+    assert t.app.state.sponsor.skipped == 4
+    assert t.app.state.sponsor.saved_ms == 125000
+    let fetch = t.called("http", "fetch")
+    assert fetch.contains("sponsor.ajay.app/api/skipSegments?videoID=sb5")
+    assert fetch.contains("categories=%5B%22sponsor%22%2C%22intro%22%5D")
+    t.reply("http", 200, "[{\"segment\":[0.0,8.5],\"category\":\"intro\"}]")
+    assert t.app.state.sponsor.segments.len() == 1
+}
+
+test "sponsorblock refreshes segments when the track changes" {
+    let s = initial_state()
+    s.sponsor.enabled = true
+    s.sponsor.video_id = "old"
+    s.sponsor.segments = [SponsorSegment { segment: [1.0, 5.0], category: "sponsor" }]
+    s.sponsor.skipped_keys = ["sponsor:1:5"]
+    let v1 = Video { id: "track1", title: "Track One", artist: "Artist A", duration: "3:00" }
+    let v2 = Video { id: "track2", title: "Track Two", artist: "Artist B", duration: "3:00" }
+    s.player.queue = [v1.clone(), v2.clone()]
+    s.player.index = 0
+    s.player.playing = true
+    s.player.loading = false
+    s.player.audio_url = "https://example.com/track1.m4a"
+    s.player.duration = 180.0
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.emit("audio", "state", "{\"playing\":true,\"position\":179.0,\"duration\":180.0,\"ended\":true,\"loading\":false,\"error\":\"\"}")
+    assert t.app.state.player.index == 1
+    assert t.app.state.sponsor.video_id == "track2"
+    assert t.app.state.sponsor.segments.len() == 0
+    assert t.app.state.sponsor.skipped_keys.len() == 0
+    assert t.called("http", "fetch").contains("sponsor.ajay.app/api/skipSegments?videoID=track2")
+}
