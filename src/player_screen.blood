@@ -273,6 +273,41 @@ pub fn player_screen(s: State, mut v: native.View<Msg>) {
     }
 }
 
+pub fn queue_tools_sheet(s: State, mut v: native.View<Msg>) {
+    let sheet_y = v.spring_from("qt_in_y", 20.0, 0.0, native.SMOOTH)
+    let sheet_o = v.spring_from("qt_in_o", 0.85, 1.0, native.SMOOTH)
+    v.col("queue_tools_sheet", native.Style { flex: 1.0, background: SHEET_BG, move_y: sheet_y, opacity: sheet_o }) { v =>
+        v.row("qth", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_left: 20.0, padding_right: 12.0, padding_top: 18.0, padding_bottom: 10.0 }) { v =>
+            v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                v.text("t", "Queue tools", native.Style { font_size: 19.0, weight: .Heavy, color: WHITE })
+                v.text("s", "${s.player.queue.len()} songs · ${s.player.manual_count} queued next", native.Style { font_size: 12.0, color: MUTED })
+            }
+            v.col("x", native.Style { width: 34.0, height: 34.0, align: .Center, justify: .Center, press_opacity: 0.5, press_scale: 0.86 }) { v =>
+                v.on_press(.CloseQueueTools)
+                icon(mut v, "i", "close", 20.0, MUTED)
+            }
+        }
+        v.col("qt_actions", native.Style { gap: 4.0, padding_bottom: 22.0 }) { v =>
+            queue_tool_row("shuffle_up", "shuffle", "Shuffle upcoming", "Randomize songs after the current track", .QueueShuffleUpcoming, mut v)
+            queue_tool_row("sort_title", "sort", "Sort upcoming by title", "Keep the current song, alphabetize the rest", .QueueSortUpcoming("title"), mut v)
+            queue_tool_row("sort_artist", "person", "Sort upcoming by artist", "Keep the current song, group artists together", .QueueSortUpcoming("artist"), mut v)
+            queue_tool_row("dedupe", "remove_circle", "Remove duplicates", "Keep each song once in the queue", .QueueRemoveDuplicates, mut v)
+            queue_tool_row("clear_up", "delete", "Clear upcoming", "Remove every song after the current one", .QueueClearUpcoming, mut v)
+        }
+    }
+}
+
+priv fn queue_tool_row(key: str, ic: str, title_text: str, sub: str, move msg: Msg, mut v: native.View<Msg>) {
+    v.row(key, native.Style { dir: .Row, align: .Center, gap: 14.0, padding_x: 20.0, padding_y: 13.0, press_opacity: 0.65, press_scale: 0.985, press_background: gray(0.06) }) { v =>
+        v.on_press(msg.clone())
+        icon(mut v, "i", ic.clone(), 21.0, WHITE)
+        v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+            v.text("t", title_text.clone(), native.Style { font_size: 15.0, weight: .Semibold, color: WHITE })
+            v.text("s", sub.clone(), native.Style { font_size: 11.5, color: MUTED })
+        }
+    }
+}
+
 pub fn devices_sheet(s: State, mut v: native.View<Msg>) {
     v.col("devices_sheet", native.Style { flex: 1.0, background: SHEET_BG, padding_top: 12.0, padding_bottom: 24.0 }) { v =>
         v.col("grab", native.Style { align: .Center, padding_bottom: 12.0 }) { v =>
@@ -331,6 +366,13 @@ pub fn queue_sheet(s: State, mut v: native.View<Msg>) {
                 v.col("clear", native.Style { padding_x: 12.0, padding_y: 6.0, radius: 14.0, background: FIELD_BG, press_opacity: 0.7 }) { v =>
                     v.on_press(.ClearManualQueue)
                     v.text("l", "Clear", native.Style { font_size: 12.0, weight: .Bold, color: RED })
+                }
+            }
+            if s.player.queue.len() > 1 {
+                let tools_sc = v.spring("q_tools_sc", 1.0, native.SNAPPY)
+                v.col("tools", native.Style { width: 34.0, height: 34.0, align: .Center, justify: .Center, scale: tools_sc, press_opacity: 0.55, press_scale: 0.86 }) { v =>
+                    v.on_press(.OpenQueueTools)
+                    icon(mut v, "i", "tune", 19.0, MUTED)
                 }
             }
             v.col("x", native.Style { width: 34.0, height: 34.0, align: .Center, justify: .Center, press_opacity: 0.5 }) { v =>

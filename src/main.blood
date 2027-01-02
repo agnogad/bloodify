@@ -115,6 +115,12 @@ pub enum Msg {
     ClearManualQueue
     QueuePlay(u64)
     QueueRemove(u64)
+    OpenQueueTools
+    CloseQueueTools
+    QueueShuffleUpcoming
+    QueueSortUpcoming(str)
+    QueueRemoveDuplicates
+    QueueClearUpcoming
     RoomSyncLive
     // Room
     OpenRoomSheet
@@ -274,6 +280,8 @@ pub enum Msg {
     OpenLyrics
     ReloadLyrics
     ShareLyrics
+    LyricsOffsetDelta(f32)
+    LyricsOffsetReset
     LyricsReply(bool, u32, str)
     PlayNext(Video)
 }
@@ -693,6 +701,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             if s.player.show && !s.player.closing {
                 s.player.closing = true
                 s.player.show_queue = false
+                s.player.show_queue_tools = false
                 s.player.show_devices = false
                 s.player.drag_y = native.Hand {}
                 cmds.haptic(.Light)
@@ -710,6 +719,12 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         .ToggleQueue => { s.player.show_queue = !s.player.show_queue }
         .ToggleDevices => { s.player.show_devices = !s.player.show_devices }
         .ClearManualQueue => { s.clear_manual_queue(mut cmds); s.notify("Queue cleared") }
+        .OpenQueueTools => { s.player.show_queue_tools = true }
+        .CloseQueueTools => { s.player.show_queue_tools = false }
+        .QueueShuffleUpcoming => { s.queue_shuffle_upcoming(mut cmds); s.player.show_queue_tools = false }
+        .QueueSortUpcoming(mode) => { s.queue_sort_upcoming(mode, mut cmds); s.player.show_queue_tools = false }
+        .QueueRemoveDuplicates => { s.queue_remove_duplicates(mut cmds); s.player.show_queue_tools = false }
+        .QueueClearUpcoming => { s.queue_clear_upcoming(mut cmds); s.player.show_queue_tools = false }
         .RoomSyncLive => { room_sync_live_now(mut s, mut cmds) }
         .QueuePlay(i) => {
             if i < s.player.queue.len() { s.player.index = i; s.start_current(mut cmds) }
@@ -969,6 +984,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
                 cmds.haptic(.Light)
             }
         }
+        .LyricsOffsetDelta(delta) => { adjust_lyrics_offset(mut s, delta, mut cmds) }
+        .LyricsOffsetReset => { reset_lyrics_offset(mut s, mut cmds) }
         .LyricsReply(ok, status, body) => { apply_lyrics_reply(mut s, ok, status, body, mut cmds) }
         .PlayNext(video) => {
             s.add_next_in_queue(video.clone(), mut cmds)
@@ -1108,6 +1125,7 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
             if s.room.show { v.screen("room", native.Screen { header: false, presentation: .Modal, background: CARD_BG }) { v => v.on_back(.CloseRoomScreen); room_screen(s, mut v) } }
             if s.player.show_devices { v.screen("devices", native.Screen { presentation: .Sheet, half: true, background: SHEET_BG }) { v => v.on_back(.ToggleDevices); devices_sheet(s, mut v) } }
             if s.player.show_queue { v.screen("queue", native.Screen { presentation: .Sheet, background: SHEET_BG }) { v => v.on_back(.ToggleQueue); queue_sheet(s, mut v) } }
+            if s.player.show_queue && s.player.show_queue_tools { v.screen("queue_tools", native.Screen { presentation: .Sheet, half: true, background: SHEET_BG }) { v => v.on_back(.CloseQueueTools); queue_tools_sheet(s, mut v) } }
             if s.room.sheet { v.screen("room_sheet", native.Screen { presentation: .Sheet, background: SHEET_BG }) { v => v.on_back(.CloseRoomSheet); room_sheet(s, mut v) } }
             if s.room.join_sheet { v.screen("join_sheet", native.Screen { presentation: .Sheet, background: SHEET_BG }) { v => v.on_back(.CloseRoomSheet); join_room_sheet(s, mut v) } }
             if s.room.show && s.room.invite_sheet { v.screen("room_invite", native.Screen { presentation: .Sheet, background: SHEET_BG }) { v => v.on_back(.CloseRoomInvite); room_invite_sheet(s, mut v) } }

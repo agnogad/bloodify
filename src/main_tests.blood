@@ -1099,7 +1099,7 @@ test "wrapped shows listening story and shares it" {
     let s = initial_state()
     let v1 = Video { id: "wr1", title: "Wrapped Hit", artist: "Wrapped Artist", duration: "3:00" }
     let v2 = Video { id: "wr2", title: "Second Hit", artist: "Wrapped Artist", duration: "3:00" }
-    let d = Video { id: "wr3", title: "Third Hit", artist: "Wrapped Artist", duration: "3:00" }
+    let d = Video { id: "wr3", title: "Third Hit", artist: "Another Artist", duration: "3:00" }
     s.player.queue = [v1.clone()]
     s.player.index = 0
     s.player.playing = true
@@ -1120,6 +1120,8 @@ test "wrapped shows listening story and shares it" {
     assert t.text("root_layer/nav/wrapped/wrapped_root/wrapped_scroll/wrapped_body/wrapped_hero/wrapped_time") == "1m"
     assert t.text("root_layer/nav/wrapped/wrapped_root/wrapped_scroll/wrapped_body/wrapped_artist_card/m/n") == "Wrapped Artist"
     assert t.has("root_layer/nav/wrapped/wrapped_root/wrapped_scroll/wrapped_body/wrapped_track_card")
+    assert t.text("root_layer/nav/wrapped/wrapped_root/wrapped_scroll/wrapped_body/wrapped_artists/wa_0/m/n") == "Wrapped Artist"
+    assert t.text("root_layer/nav/wrapped/wrapped_root/wrapped_scroll/wrapped_body/wrapped_artists/wa_1/m/n") == "Another Artist"
     t.tap("root_layer/nav/wrapped/wrapped_root/wrapped_head/wrapped_share")
     assert t.called("share", "text").contains("My Bloodify Wrapped")
     assert t.called("share", "text").contains("Top artist: Wrapped Artist")
@@ -1157,4 +1159,75 @@ test "lyrics sheet shares lyrics and animates active line" {
     assert t.called("share", "text").contains("Share Song")
     assert t.called("share", "text").contains("Second line")
     assert t.app.state.toast == "Lyrics shared"
+}
+
+test "lyrics sync offset shifts the active line and resets" {
+    let s = initial_state()
+    let v1 = Video { id: "off1", title: "Offset Song", artist: "Artist", duration: "3:00" }
+    s.player.queue = [v1.clone()]
+    s.player.index = 0
+    s.player.playing = true
+    s.player.loading = false
+    s.player.audio_url = "https://example.com/off1.m4a"
+    s.player.duration = 180.0
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.tap("root_layer/nav/main/tabs/home/page/mini_wrap/mini_card/mini_row/tap")
+    t.tap("root_layer/nav/main/player/player_root/bottom_bar/lyrics")
+    t.reply("http", 200, "{\"syncedLyrics\":\"[00:00.50]First line\\n[00:10.00]Second line\",\"instrumental\":false}")
+    t.emit("audio", "state", "{\"playing\":true,\"position\":9.0,\"duration\":180.0,\"ended\":false,\"loading\":false,\"error\":\"\"}")
+    assert t.app.state.lyrics.active_line == 0
+    assert t.has("root_layer/nav/sheet/lyrics_root/lyrics_sync/plus")
+    t.tap("root_layer/nav/sheet/lyrics_root/lyrics_sync/plus")
+    assert t.app.state.lyrics.offset == 0.5
+    assert t.text("root_layer/nav/sheet/lyrics_root/lyrics_sync/val") == "+0.5s"
+    t.tap("root_layer/nav/sheet/lyrics_root/lyrics_sync/plus")
+    assert t.app.state.lyrics.offset == 1.0
+    assert t.text("root_layer/nav/sheet/lyrics_root/lyrics_sync/val") == "+1.0s"
+    assert t.app.state.lyrics.active_line == 1
+    t.tap("root_layer/nav/sheet/lyrics_root/lyrics_sync/reset")
+    assert t.app.state.lyrics.offset == 0.0
+    assert t.app.state.lyrics.active_line == 0
+    t.tap("root_layer/nav/sheet/lyrics_root/lyrics_sync/minus")
+    assert t.app.state.lyrics.offset == -0.5
+    assert t.text("root_layer/nav/sheet/lyrics_root/lyrics_sync/val") == "-0.5s"
+}
+
+test "queue tools sort, dedupe and clear upcoming" {
+    let s = initial_state()
+    let a = Video { id: "qt1", title: "Zeta", artist: "B Artist", duration: "3:00" }
+    let b = Video { id: "qt2", title: "Alpha", artist: "C Artist", duration: "3:00" }
+    let c = Video { id: "qt3", title: "Mid", artist: "A Artist", duration: "3:00" }
+    s.player.queue = [a.clone(), b.clone(), c.clone()]
+    s.player.original_queue = [a.clone(), b.clone(), c.clone()]
+    s.player.index = 0
+    s.player.playing = true
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.tap("root_layer/nav/main/tabs/home/page/mini_wrap/mini_card/mini_row/tap")
+    t.tap("root_layer/nav/main/player/player_root/bottom_bar/queue")
+    assert t.has("root_layer/nav/queue/queue_sheet/qh/tools")
+    t.tap("root_layer/nav/queue/queue_sheet/qh/tools")
+    assert t.has("root_layer/nav/queue_tools/queue_tools_sheet/qt_actions/sort_title")
+    t.tap("root_layer/nav/queue_tools/queue_tools_sheet/qt_actions/sort_title")
+    assert !t.has("root_layer/nav/queue_tools")
+    assert t.app.state.player.queue[0].id == "qt1"
+    assert t.app.state.player.queue[1].id == "qt2"
+    assert t.app.state.player.queue[2].id == "qt3"
+    // Open tools again and sort by artist
+    t.tap("root_layer/nav/queue/queue_sheet/qh/tools")
+    t.tap("root_layer/nav/queue_tools/queue_tools_sheet/qt_actions/sort_artist")
+    assert t.app.state.player.queue[1].id == "qt3"
+    assert t.app.state.player.queue[2].id == "qt2"
+    // Add a duplicate and remove it
+    t.app.state.player.queue.push(a.clone())
+    assert t.app.state.player.queue.len() == 4
+    t.tap("root_layer/nav/queue/queue_sheet/qh/tools")
+    t.tap("root_layer/nav/queue_tools/queue_tools_sheet/qt_actions/dedupe")
+    assert t.app.state.player.queue.len() == 3
+    assert t.app.state.toast == "Removed 1 duplicate"
+    // Clear upcoming keeps only the current track
+    t.tap("root_layer/nav/queue/queue_sheet/qh/tools")
+    t.tap("root_layer/nav/queue_tools/queue_tools_sheet/qt_actions/clear_up")
+    assert t.app.state.player.queue.len() == 1
+    assert t.app.state.player.queue[0].id == "qt1"
+    assert t.app.state.toast == "Upcoming cleared"
 }

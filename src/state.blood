@@ -32,6 +32,7 @@ pub struct PlayerState {
     closing: bool = false
     open_seq: u64 = 0
     show_queue: bool = false
+    show_queue_tools: bool = false
     show_devices: bool = false
     error: str = ""
     source: str = ""
@@ -103,6 +104,7 @@ pub struct LyricsUi {
     instrumental: bool = false
     fetched_for: str = ""
     active_line: i64 = -1
+    offset: f32 = 0.0
 }
 
 @derive(Eq, std.Json)
@@ -655,6 +657,107 @@ pub fn State.clear_manual_queue(mut s: State, mut cmds: native.Cmds<Msg>) {
     s.player.queue = move out
     s.player.manual_count = 0
     s.save_player(mut cmds)
+}
+
+pub fn State.queue_shuffle_upcoming(mut s: State, mut cmds: native.Cmds<Msg>) {
+    let mstart = s.player.index + 1 + s.player.manual_count
+    if mstart + 1 >= s.player.queue.len() {
+        s.notify("Nothing else to shuffle")
+        return
+    }
+    let tail: Vec<Video> = []
+    for i in mstart..s.player.queue.len() { tail.push(s.player.queue[i].clone()) }
+    let n = tail.len()
+    let mult = if n % 2 != 0 { 3u64 } else if n % 3 != 0 { 5u64 } else { 7u64 }
+    let off = (cmds.time().to_u64() / 17 + 1) % n
+    let out: Vec<Video> = []
+    for i in 0..mstart { out.push(s.player.queue[i].clone()) }
+    for i in 0..n { out.push(tail[(i * mult + off) % n].clone()) }
+    s.player.queue = move out
+    s.save_player(mut cmds)
+    s.notify("Upcoming shuffled")
+    cmds.haptic(.Select)
+}
+
+pub fn State.queue_sort_upcoming(mut s: State, mode: str, mut cmds: native.Cmds<Msg>) {
+    let mstart = s.player.index + 1 + s.player.manual_count
+    if mstart + 1 >= s.player.queue.len() {
+        s.notify("Nothing else to sort")
+        return
+    }
+    let tail: Vec<Video> = []
+    for i in mstart..s.player.queue.len() { tail.push(s.player.queue[i].clone()) }
+    let n = tail.len()
+    for i in 1..n {
+        let item = tail[i].clone()
+        let key = if mode == "artist" { item.artist.ascii_lower_str() } else { item.title.ascii_lower_str() }
+        let mut_j = i
+        while mut_j > 0 {
+            let prev = tail[mut_j - 1].clone()
+            let pkey = if mode == "artist" { prev.artist.ascii_lower_str() } else { prev.title.ascii_lower_str() }
+            if pkey <= key { break }
+            tail[mut_j] = prev
+            mut_j -= 1
+        }
+        tail[mut_j] = item
+    }
+    let out: Vec<Video> = []
+    for i in 0..mstart { out.push(s.player.queue[i].clone()) }
+    for v in tail { out.push(v.clone()) }
+    s.player.queue = move out
+    s.save_player(mut cmds)
+    s.notify(if mode == "artist" { "Upcoming sorted by artist" } else { "Upcoming sorted by title" })
+    cmds.haptic(.Select)
+}
+
+pub fn State.queue_remove_duplicates(mut s: State, mut cmds: native.Cmds<Msg>) {
+    if s.player.queue.len() <= 1 {
+        s.notify("No duplicates in queue")
+        return
+    }
+    let mstart = s.player.index + 1
+    let mend = mstart + s.player.manual_count
+    let out: Vec<Video> = []
+    let seen: Vec<str> = []
+    let removed = 0u64
+    let manual_new = 0u64
+    for i in 0..s.player.queue.len() {
+        let video = s.player.queue[i].clone()
+        let dup = false
+        for id in seen { if id == video.id { dup = true } }
+        if dup {
+            removed += 1
+        } else {
+            seen.push(video.id.clone())
+            out.push(video.clone())
+            if s.player.manual_count > 0 && i >= mstart && i < mend { manual_new += 1 }
+        }
+    }
+    if removed == 0 {
+        s.notify("No duplicates in queue")
+        return
+    }
+    s.player.queue = move out
+    if s.player.manual_count > 0 { s.player.manual_count = manual_new }
+    if s.player.index >= s.player.queue.len() { s.player.index = s.player.queue.len() - 1 }
+    s.save_player(mut cmds)
+    s.notify("Removed ${plural(removed, "duplicate", "duplicates")}")
+    cmds.haptic(.Select)
+}
+
+pub fn State.queue_clear_upcoming(mut s: State, mut cmds: native.Cmds<Msg>) {
+    let keep = s.player.index + 1
+    if keep >= s.player.queue.len() {
+        s.notify("Nothing else queued")
+        return
+    }
+    let out: Vec<Video> = []
+    for i in 0..keep { out.push(s.player.queue[i].clone()) }
+    s.player.queue = move out
+    s.player.manual_count = 0
+    s.save_player(mut cmds)
+    s.notify("Upcoming cleared")
+    cmds.haptic(.Light)
 }
 
 pub fn State.cycle_shuffle_mode(mut s: State, mut cmds: native.Cmds<Msg>) {
