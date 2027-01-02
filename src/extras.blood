@@ -1633,3 +1633,257 @@ pub fn wrapped_screen(s: State, mut v: native.View<Msg>) {
         toast_overlay(s, bottom + 16.0, mut v)
     }
 }
+
+// ==================== Scrobbling ====================
+
+pub fn save_scrobble_settings(s: State, mut cmds: native.Cmds<Msg>) {
+    let p = ScrobblePersist {
+        enabled: s.scrobble.enabled,
+        token: s.scrobble.token.clone(),
+        username: s.scrobble.username.clone(),
+        queue: s.scrobble.queue.clone(),
+        sent: s.scrobble.sent
+    }
+    cmds.save("youtify_scrobble_v1", std.json.encode(p))
+}
+
+pub fn scrobble_status_label(s: State) -> str {
+    if !s.scrobble.enabled { return "Off" }
+    if s.scrobble.token.len() == 0 { return "Add your ListenBrainz token" }
+    if s.scrobble.queue.len() > 0 { return "ListenBrainz · ${plural(s.scrobble.queue.len(), "listen", "listens")} pending" }
+    if s.scrobble.username.len() > 0 { return "ListenBrainz · @${s.scrobble.username}" }
+    "ListenBrainz · Connected"
+}
+
+pub fn scrobble_hero_status(s: State) -> str {
+    if !s.scrobble.enabled { return "Not connected" }
+    if s.scrobble.token.len() == 0 { return "Setup needed" }
+    if s.scrobble.username.len() > 0 { return "Connected as @${s.scrobble.username}" }
+    "Connected to ListenBrainz"
+}
+
+priv fn scrobble_listen_json(e: ScrobbleEntry) -> str {
+    let title = if e.video.title.len() > 0 { e.video.title.clone() } else { "Unknown track" }
+    let artist = if e.video.artist.len() > 0 { e.video.artist.clone() } else { "Unknown artist" }
+    "{\"listened_at\":${e.listened_at},\"track_metadata\":{\"artist_name\":${native.quoted(artist)},\"track_name\":${native.quoted(title)},\"release_name\":\"Bloodify\",\"additional_info\":{\"media_player\":\"Bloodify\",\"submission_client\":\"Bloodify\",\"duration_ms\":${e.ms}}}}"
+}
+
+pub fn flush_scrobble(mut s: State) -> bool {
+    if !s.scrobble.enabled || s.scrobble.token.len() == 0 || s.scrobble.queue.len() == 0 { return false }
+    if s.scrobble.sending || has_req(s, "scrobble") { return false }
+    let items: Vec<str> = []
+    for e in s.scrobble.queue {
+        items.push(scrobble_listen_json(e.clone()))
+    }
+    let count = items.len()
+    let body = "{\"listen_type\":\"import\",\"payload\":[${join_strs(items)}]}"
+    s.queue_req("scrobble", "https://api.listenbrainz.org/1/submit-listens", "POST", body, false, "")
+    s.scrobble.sending = true
+    s.scrobble.inflight = count
+    s.scrobble.error = ""
+    true
+}
+
+pub fn enqueue_scrobble(mut s: State, video: Video, ms: u64, mut cmds: native.Cmds<Msg>) {
+    if video.id.len() == 0 || !s.scrobble.enabled || s.scrobble.token.len() == 0 { return }
+    let now_ms = cmds.time()
+    let at = if now_ms > 0 { (now_ms / 1000).to_u64() } else { 0u64 }
+    if s.scrobble.queue.len() >= 200 {
+        let _ = s.scrobble.queue.try_remove(0)
+    }
+    s.scrobble.queue.push(ScrobbleEntry { video: video.clone(), listened_at: at, ms })
+    save_scrobble_settings(s, mut cmds)
+    let _ = flush_scrobble(mut s)
+}
+
+pub fn toggle_scrobbling(mut s: State, on: bool, mut cmds: native.Cmds<Msg>) {
+    s.scrobble.enabled = on
+    if on {
+        let u = s.scrobble.username_input.trim().clone()
+        let t = s.scrobble.token_input.trim().clone()
+        if u.len() > 0 { s.scrobble.username = u }
+        if t.len() > 0 { s.scrobble.token = t }
+        if s.scrobble.token.len() == 0 {
+            s.scrobble.error = "Paste your ListenBrainz user token to connect."
+            s.notify("Add a ListenBrainz token first")
+        } else {
+            s.scrobble.error = ""
+            if s.scrobble.username.len() > 0 {
+                s.notify("Scrobbling to @${s.scrobble.username}")
+            } else {
+                s.notify("Scrobbling to ListenBrainz")
+            }
+        }
+    } else {
+        s.scrobble.error = ""
+        s.notify("Scrobbling off")
+    }
+    save_scrobble_settings(s, mut cmds)
+    if s.scrobble.enabled && s.scrobble.token.len() > 0 && s.scrobble.queue.len() > 0 {
+        let _ = flush_scrobble(mut s)
+    }
+}
+
+pub fn save_scrobble_form(mut s: State, mut cmds: native.Cmds<Msg>) {
+    let u = s.scrobble.username_input.trim().clone()
+    let t = s.scrobble.token_input.trim().clone()
+    s.scrobble.username = u.clone()
+    s.scrobble.token = t.clone()
+    s.scrobble.username_input = u
+    s.scrobble.token_input = t
+    if s.scrobble.token.len() == 0 {
+        s.scrobble.error = "Paste your ListenBrainz user token to connect."
+        s.notify("Token required")
+    } else {
+        s.scrobble.error = ""
+        s.notify("Scrobbling settings saved")
+    }
+    save_scrobble_settings(s, mut cmds)
+    if s.scrobble.enabled && s.scrobble.token.len() > 0 && s.scrobble.queue.len() > 0 {
+        let _ = flush_scrobble(mut s)
+    }
+}
+
+pub fn send_scrobbles_now(mut s: State, mut cmds: native.Cmds<Msg>) {
+    if !s.scrobble.enabled {
+        s.scrobble.error = "Turn scrobbling on first."
+        s.notify(s.scrobble.error.clone())
+        return
+    }
+    if s.scrobble.token.len() == 0 {
+        s.scrobble.error = "Paste your ListenBrainz user token to connect."
+        s.notify("Add a ListenBrainz token first")
+        return
+    }
+    if s.scrobble.queue.len() == 0 {
+        s.notify("No pending scrobbles")
+        return
+    }
+    if s.scrobble.sending {
+        s.notify("Already sending scrobbles…")
+        return
+    }
+    if flush_scrobble(mut s) {
+        s.notify("Sending ${plural(s.scrobble.inflight, "scrobble", "scrobbles")}…")
+    }
+    let _ = cmds
+}
+
+pub fn clear_scrobble_queue(mut s: State, mut cmds: native.Cmds<Msg>) {
+    if s.scrobble.queue.len() == 0 {
+        s.notify("No pending scrobbles")
+        return
+    }
+    s.scrobble.queue = []
+    s.scrobble.error = ""
+    save_scrobble_settings(s, mut cmds)
+    s.notify("Pending scrobbles cleared")
+}
+
+pub fn scrobbling_screen(s: State, mut v: native.View<Msg>) {
+    let top = v.env.top
+    let bottom = v.env.bottom
+    let page_y = v.spring_from("scrobble_in_y", 16.0, 0.0, native.SMOOTH)
+    let page_o = v.spring_from("scrobble_in_o", 0.86, 1.0, native.SMOOTH)
+    let pending = s.scrobble.queue.len()
+    let connected = s.scrobble.enabled && s.scrobble.token.len() > 0
+    v.col("scrobble_root", native.Style { flex: 1.0, background: BLACK, padding_top: top, move_y: page_y, opacity: page_o }) { v =>
+        v.row("scrobble_head", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_left: 8.0, padding_right: 14.0, height: 54.0 }) { v =>
+            v.col("back", native.Style { width: 42.0, height: 42.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+                v.on_press(.CloseScrobbling)
+                icon(mut v, "i", "arrow_back", 24.0, WHITE)
+            }
+            v.col("meta", native.Style { flex: 1.0, gap: 1.0 }) { v =>
+                v.text("t", "Scrobbling", native.Style { font_size: 21.0, weight: .Heavy, color: WHITE })
+                v.text("s", "Send your plays to ListenBrainz", native.Style { font_size: 11.5, color: MUTED })
+            }
+        }
+        v.scroll("scrobble_scroll", native.Style { flex: 1.0, padding_bottom: bottom + 24.0 }) { v =>
+            v.col("scrobble_body", native.Style { padding_left: 16.0, padding_right: 16.0, gap: 12.0, padding_bottom: 24.0 }) { v =>
+                v.row("hero", native.Style { dir: .Row, align: .Center, gap: 12.0, padding: 16.0, radius: 12.0, background: CARD_BG, border_width: 1.0, border_color: SEP }) { v =>
+                    v.col("ic", native.Style { width: 46.0, height: 46.0, radius: 23.0, background: if connected { GREEN.fade(0.22) } else { SURFACE }, align: .Center, justify: .Center }) { v =>
+                        icon(mut v, "i", "scrobble", 24.0, if connected { BLOOD_BRIGHT } else { MUTED })
+                    }
+                    v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                        v.text("hero_t", "ListenBrainz", native.Style { font_size: 16.0, weight: .Heavy, color: WHITE })
+                        v.text("hero_s", scrobble_hero_status(s), native.Style { font_size: 12.0, color: if connected { GREEN } else { MUTED } })
+                    }
+                }
+                v.row("toggle_row", native.Style { dir: .Row, align: .Center, gap: 12.0, padding_x: 12.0, padding_y: 12.0, radius: 12.0, background: SURFACE, border_width: 1.0, border_color: SEP }) { v =>
+                    v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                        v.text("t", "Scrobble plays", native.Style { font_size: 14.5, weight: .Bold, color: WHITE })
+                        v.text("s", "Sends a listen after 50% or 4 minutes", native.Style { font_size: 11.5, color: MUTED })
+                    }
+                    v.switch("scrobble_switch", s.scrobble.enabled, GREEN) { on => .ToggleScrobbling(on) }
+                }
+                v.text("sec_conn", "Connection", native.Style { font_size: 12.0, weight: .Bold, color: MUTED, padding_top: 4.0 })
+                v.text("lbl_user", "ListenBrainz username", native.Style { font_size: 12.0, weight: .Bold, color: MUTED })
+                v.field("user_field", s.scrobble.username_input.clone(), native.Field { placeholder: "Your ListenBrainz username", placeholder_color: MUTED, return_key: .Next, capitalize: .None, autocorrect: false, tint: GREEN, max_length: 80 }, native.Style { height: 48.0, padding_x: 12.0, radius: 8.0, background: FIELD_BG, border_width: 1.0, border_color: SEP, font_size: 14.0, color: WHITE }) { move t => .ScrobbleUsername(move t) }
+                v.text("lbl_token", "User token", native.Style { font_size: 12.0, weight: .Bold, color: MUTED })
+                v.field("token_field", s.scrobble.token_input.clone(), native.Field { placeholder: "Paste your ListenBrainz token", placeholder_color: MUTED, return_key: .Done, capitalize: .None, autocorrect: false, secure: true, tint: GREEN, max_length: 200 }, native.Style { height: 48.0, padding_x: 12.0, radius: 8.0, background: FIELD_BG, border_width: 1.0, border_color: SEP, font_size: 14.0, color: WHITE }) { move t => .ScrobbleToken(move t) }
+                if s.scrobble.error.len() > 0 {
+                    v.lines("scrobble_error", s.scrobble.error.clone(), 2, native.Style { font_size: 12.5, color: ORANGE, line_height: 18.0 })
+                }
+                primary_button(mut v, "save", "Save connection", .SaveScrobbling, true)
+                v.row("get_token", native.Style { dir: .Row, align: .Center, justify: .Center, gap: 7.0, padding_y: 9.0, press_opacity: 0.6 }) { v =>
+                    v.on_press(.OpenListenBrainz)
+                    icon(mut v, "i", "open", 16.0, GREEN)
+                    v.text("l", "Get a token from ListenBrainz", native.Style { font_size: 13.0, weight: .Bold, color: GREEN })
+                }
+                v.text("sec_queue", "Offline queue", native.Style { font_size: 12.0, weight: .Bold, color: MUTED, padding_top: 4.0 })
+                v.col("queue", native.Style { padding: 14.0, radius: 12.0, background: CARD_BG, border_width: 1.0, border_color: SEP, gap: 10.0 }) { v =>
+                    v.row("stats", native.Style { dir: .Row, align: .Center, gap: 10.0 }) { v =>
+                        v.col("pending_stat", native.Style { flex: 1.0, gap: 1.0 }) { v =>
+                            v.text("n", "${pending}", native.Style { font_size: 20.0, weight: .Heavy, color: if pending > 0 { BLOOD_BRIGHT } else { WHITE } })
+                            v.text("l", "Pending", native.Style { font_size: 11.0, color: MUTED })
+                        }
+                        v.col("sent_stat", native.Style { flex: 1.0, gap: 1.0 }) { v =>
+                            v.text("n", "${s.scrobble.sent}", native.Style { font_size: 20.0, weight: .Heavy, color: WHITE })
+                            v.text("l", "Scrobbled", native.Style { font_size: 11.0, color: MUTED })
+                        }
+                    }
+                    if pending == 0 {
+                        v.col("empty", native.Style { padding_y: 8.0, align: .Center, gap: 4.0 }) { v =>
+                            icon(mut v, "i", "check_circle", 26.0, SEP)
+                            v.text("t", "Everything is synced", native.Style { font_size: 13.0, weight: .Bold, color: WHITE })
+                            v.text("s", "Offline plays will wait here until ListenBrainz is reachable.", native.Style { font_size: 11.5, color: MUTED, text_align: .Center, line_height: 16.0 })
+                        }
+                    } else {
+                        let shown = if pending < 4 { pending } else { 4u64 }
+                        for i in 0..shown {
+                            let e = s.scrobble.queue[i].clone()
+                            v.row("pending_$i", native.Style { dir: .Row, align: .Center, gap: 10.0 }) { v =>
+                                artwork(mut v, "art", e.video.art(), 36.0, 5.0)
+                                v.col("m", native.Style { flex: 1.0, gap: 1.0 }) { v =>
+                                    v.lines("t", e.video.title.clone(), 1, native.Style { font_size: 13.0, weight: .Bold, color: WHITE })
+                                    v.lines("a", e.video.artist.clone(), 1, native.Style { font_size: 11.0, color: MUTED })
+                                }
+                            }
+                        }
+                        if pending > shown {
+                            v.text("more", "+ ${pending - shown} more waiting", native.Style { font_size: 11.5, color: MUTED })
+                        }
+                        v.row("acts", native.Style { dir: .Row, gap: 8.0 }) { v =>
+                            v.col("send_wrap", native.Style { flex: 1.0 }) { v =>
+                                v.row("send_now", native.Style { dir: .Row, align: .Center, justify: .Center, gap: 6.0, height: 38.0, radius: 19.0, background: if s.scrobble.sending { SURFACE } else { GREEN }, press_opacity: 0.8 }) { v =>
+                                    if !s.scrobble.sending { v.on_press(.ScrobbleSendNow) }
+                                    if s.scrobble.sending { v.spinner("sp", WHITE) } else { icon(mut v, "i", "send", 16.0, ON_ACCENT) }
+                                    v.text("l", if s.scrobble.sending { "Sending…" } else { "Send now" }, native.Style { font_size: 12.5, weight: .Bold, color: if s.scrobble.sending { MUTED } else { ON_ACCENT } })
+                                }
+                            }
+                            v.col("clear_wrap", native.Style { flex: 1.0 }) { v =>
+                                v.row("clear_queue", native.Style { dir: .Row, align: .Center, justify: .Center, gap: 6.0, height: 38.0, radius: 19.0, background: SURFACE, border_width: 1.0, border_color: SEP, press_opacity: 0.8 }) { v =>
+                                    v.on_press(.ScrobbleClearQueue)
+                                    icon(mut v, "i", "delete", 16.0, RED)
+                                    v.text("l", "Clear queue", native.Style { font_size: 12.5, weight: .Bold, color: WHITE })
+                                }
+                            }
+                        }
+                    }
+                }
+                v.text("hint", "Scrobbling uses your own ListenBrainz account. Plays are queued on this device when you're offline and sent automatically later.", native.Style { font_size: 11.5, color: MUTED, line_height: 17.0 })
+            }
+        }
+        toast_overlay(s, bottom + 16.0, mut v)
+    }
+}

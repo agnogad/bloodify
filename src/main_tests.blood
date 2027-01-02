@@ -1307,3 +1307,169 @@ test "queue tools sort, dedupe and clear upcoming" {
     assert t.app.state.player.queue[0].id == "qt1"
     assert t.app.state.toast == "Upcoming cleared"
 }
+
+test "listenbrainz scrobbling setup from settings" {
+    let s = initial_state()
+    s.settings.show_settings = true
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    let st = "root_layer/nav/settings/settings_root/settings_scroll/set_body"
+    assert t.has("${st}/scrobbling")
+    assert t.text("${st}/scrobbling/m/s") == "Off"
+    t.tap("${st}/scrobbling")
+    assert t.app.state.scrobble.show
+    let sb = "root_layer/nav/scrobbling/scrobble_root/scrobble_scroll/scrobble_body"
+    assert t.has(sb)
+    assert t.text("${sb}/hero/m/hero_s") == "Not connected"
+    t.type_text("${sb}/user_field", "alex")
+    t.type_text("${sb}/token_field", "lb-token-123")
+    t.flip("${sb}/toggle_row/scrobble_switch", true)
+    assert t.app.state.scrobble.enabled
+    assert t.app.state.scrobble.token == "lb-token-123"
+    assert t.app.state.scrobble.username == "alex"
+    assert t.text("${sb}/hero/m/hero_s") == "Connected as @alex"
+    assert t.called("storage", "set").contains("youtify_scrobble_v1")
+    t.tap("${sb}/save")
+    assert t.app.state.toast == "Scrobbling settings saved"
+    t.tap("${sb}/get_token")
+    assert t.called("linking", "openURL").contains("listenbrainz.org")
+    t.tap("root_layer/nav/scrobbling/scrobble_root/scrobble_head/back")
+    assert !t.app.state.scrobble.show
+}
+
+test "scrobbles a track after half of it plays and clears queue on success" {
+    let s = initial_state()
+    s.scrobble.enabled = true
+    s.scrobble.token = "lb-token"
+    s.scrobble.username = "alex"
+    let v = Video { id: "sc1", title: "Scrobble Song", artist: "Scrobble Artist", duration: "3:00" }
+    s.player.queue = [v.clone()]
+    s.player.index = 0
+    s.player.playing = true
+    s.player.loading = false
+    s.player.audio_url = "https://example.com/sc1.m4a"
+    s.player.duration = 180.0
+    s.player.last_tick_pos = 89.0
+    s.player.listened_ms = 89500.0
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.emit("audio", "state", "{\"playing\":true,\"position\":90.0,\"duration\":180.0,\"ended\":false,\"loading\":false,\"error\":\"\"}")
+    assert t.app.state.scrobble.queue.len() == 1
+    assert t.app.state.scrobble.sending
+    let fetch = t.called("http", "fetch")
+    assert fetch.contains("api.listenbrainz.org/1/submit-listens")
+    assert fetch.contains("Token lb-token")
+    assert fetch.contains("Scrobble Song")
+    assert fetch.contains("Scrobble Artist")
+    assert fetch.contains("listen_type")
+    // Another tick of the same song does not double-scrobble.
+    t.emit("audio", "state", "{\"playing\":true,\"position\":91.0,\"duration\":180.0,\"ended\":false,\"loading\":false,\"error\":\"\"}")
+    assert t.app.state.scrobble.queue.len() == 1
+    t.reply("http", 200, "{\"status\":\"ok\"}")
+    assert t.app.state.scrobble.queue.len() == 0
+    assert t.app.state.scrobble.sent == 1
+    assert !t.app.state.scrobble.sending
+    assert t.app.state.toast == "Scrobbled 1 listen"
+    assert t.called("storage", "set").contains("youtify_scrobble_v1")
+}
+
+test "short tracks are never scrobbled" {
+    let s = initial_state()
+    s.scrobble.enabled = true
+    s.scrobble.token = "lb-token"
+    let v = Video { id: "short1", title: "Short Song", artist: "Artist", duration: "0:20" }
+    s.player.queue = [v.clone()]
+    s.player.index = 0
+    s.player.playing = true
+    s.player.loading = false
+    s.player.audio_url = "https://example.com/short1.m4a"
+    s.player.duration = 20.0
+    s.player.last_tick_pos = 9.0
+    s.player.listened_ms = 9000.0
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.emit("audio", "state", "{\"playing\":true,\"position\":10.0,\"duration\":20.0,\"ended\":false,\"loading\":false,\"error\":\"\"}")
+    assert t.app.state.scrobble.queue.len() == 0
+    assert !t.app.state.scrobble.sending
+}
+
+test "failed scrobble stays queued and send now retries" {
+    let s = initial_state()
+    s.settings.show_settings = true
+    s.scrobble.enabled = true
+    s.scrobble.token = "lb-bad"
+    s.scrobble.username = "alex"
+    let v = Video { id: "sc2", title: "Retry Song", artist: "Artist", duration: "3:00" }
+    s.scrobble.queue = [ScrobbleEntry { video: v.clone(), listened_at: 1767258000, ms: 180000 }]
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    let st = "root_layer/nav/settings/settings_root/settings_scroll/set_body"
+    assert t.text("${st}/scrobbling/m/s") == "ListenBrainz · 1 listen pending"
+    t.tap("${st}/scrobbling")
+    let sb = "root_layer/nav/scrobbling/scrobble_root/scrobble_scroll/scrobble_body"
+    assert t.has("${sb}/queue/pending_0")
+    t.tap("${sb}/queue/acts/send_wrap/send_now")
+    assert t.app.state.scrobble.sending
+    assert t.called("http", "fetch").contains("listenbrainz")
+    t.reply("http", 500, "{\"error\":\"server down\"}")
+    assert t.app.state.scrobble.queue.len() == 1
+    assert t.app.state.scrobble.sent == 0
+    assert !t.app.state.scrobble.sending
+    assert t.app.state.scrobble.error == "server down"
+    assert t.text("${sb}/scrobble_error") == "server down"
+    t.tap("${sb}/queue/acts/send_wrap/send_now")
+    assert t.app.state.scrobble.sending
+    assert t.called("http", "fetch").contains("listenbrainz")
+    t.reply("http", 200, "{\"status\":\"ok\"}")
+    assert t.app.state.scrobble.queue.len() == 0
+    assert t.app.state.scrobble.sent == 1
+    assert t.app.state.scrobble.error == ""
+    assert t.has("${sb}/queue/empty")
+}
+
+test "clear pending scrobbles from the scrobbling screen" {
+    let s = initial_state()
+    s.scrobble.show = true
+    s.scrobble.enabled = true
+    s.scrobble.token = "lb-token"
+    let v = Video { id: "sc3", title: "Queued Song", artist: "Artist", duration: "3:00" }
+    s.scrobble.queue = [ScrobbleEntry { video: v.clone(), listened_at: 1767258000, ms: 180000 }]
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    let sb = "root_layer/nav/scrobbling/scrobble_root/scrobble_scroll/scrobble_body"
+    assert t.text("${sb}/queue/stats/pending_stat/n") == "1"
+    t.tap("${sb}/queue/acts/clear_wrap/clear_queue")
+    assert t.app.state.scrobble.queue.len() == 0
+    assert t.app.state.toast == "Pending scrobbles cleared"
+    assert t.called("storage", "set").contains("youtify_scrobble_v1")
+    assert t.has("${sb}/queue/empty")
+}
+
+test "scrobble settings and offline queue restore and flush on load" {
+    let s = initial_state()
+    s.booted = true
+    s.loaded_auth = true
+    s.loaded_player = true
+    s.loaded_favs = true
+    s.loaded_liked = true
+    s.loaded_pls = true
+    s.loaded_settings = true
+    s.loaded_recent = true
+    s.loaded_recent_tracks = true
+    s.loaded_downloads = true
+    s.loaded_stats = true
+    s.loaded_lyrics = true
+    s.loaded_pins = true
+    s.loaded_lyrics_font = true
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    let payload = "{\"enabled\":true,\"token\":\"lb-restored\",\"username\":\"alex\",\"queue\":[{\"video\":{\"id\":\"rsc1\",\"title\":\"Restored Song\",\"artist\":\"Restored Artist\",\"views\":\"\",\"duration\":\"3:00\"},\"listened_at\":1767258000,\"ms\":180000}],\"sent\":3}"
+    t.reply("storage", 200, payload)
+    assert t.app.state.loaded_scrobble
+    assert t.app.state.scrobble.enabled
+    assert t.app.state.scrobble.token == "lb-restored"
+    assert t.app.state.scrobble.username == "alex"
+    assert t.app.state.scrobble.sent == 3
+    assert t.app.state.scrobble.queue.len() == 1
+    let fetch = t.called("http", "fetch")
+    assert fetch.contains("api.listenbrainz.org/1/submit-listens")
+    assert fetch.contains("Token lb-restored")
+    assert fetch.contains("Restored Song")
+    t.reply("http", 200, "{\"status\":\"ok\"}")
+    assert t.app.state.scrobble.queue.len() == 0
+    assert t.app.state.scrobble.sent == 4
+}

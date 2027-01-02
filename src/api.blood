@@ -896,6 +896,16 @@ pub fn apply_audio_tick(mut s: State, body: str, mut cmds: native.Cmds<Msg>) {
                     let played_video = cur.clone()
                     s.record_play_stat(played_video, listened, mut cmds)
                 }
+                if dur >= 30.0 && s.player.scrobble_id != cur.id {
+                    let half = dur / 2.0
+                    let need = if half < 240.0 { half } else { 240.0 }
+                    if s.player.listened_ms >= need * 1000.0 {
+                        s.player.scrobble_id = cur.id.clone()
+                        let scrobble_video = cur.clone()
+                        let scrobble_ms = (dur * 1000.0).to_u64()
+                        enqueue_scrobble(mut s, scrobble_video, scrobble_ms, mut cmds)
+                    }
+                }
             }
         }
         s.player.last_tick_pos = st.position
@@ -1622,6 +1632,24 @@ pub fn handle_storage(mut s: State, key: str, ok: bool, body: str, mut cmds: nat
             else if body == "2" { s.lyrics_font_level = 2 }
             else if body == "1" { s.lyrics_font_level = 1 }
         }
+    } else if key == "scrobble" {
+        s.loaded_scrobble = true
+        if ok && body.len() > 0 {
+            let p = std.json.decode<ScrobblePersist>(body) catch { _ => ScrobblePersist {} }
+            s.scrobble.enabled = p.enabled
+            s.scrobble.token = p.token.clone()
+            s.scrobble.username = p.username.clone()
+            s.scrobble.queue = p.queue.clone()
+            s.scrobble.sent = p.sent
+            s.scrobble.username_input = p.username.clone()
+            s.scrobble.token_input = p.token.clone()
+            s.scrobble.error = ""
+            s.scrobble.sending = false
+            s.scrobble.inflight = 0
+            if s.scrobble.enabled && s.scrobble.token.len() > 0 && s.scrobble.queue.len() > 0 {
+                let _ = flush_scrobble(mut s)
+            }
+        }
     }
     let _ = cmds
 }
@@ -1645,6 +1673,33 @@ pub fn handle_reply(mut s: State, id: u64, ok: bool, status: u32, body: str, mut
 
     if kind == "lyrics" {
         apply_lyrics_reply(mut s, ok, status, body, mut cmds)
+        return
+    }
+    if kind == "scrobble" {
+        s.scrobble.sending = false
+        let count = s.scrobble.inflight
+        s.scrobble.inflight = 0
+        if ok {
+            let send_n = if count > s.scrobble.queue.len() { s.scrobble.queue.len() } else { count }
+            let rest: Vec<ScrobbleEntry> = []
+            for i in send_n..s.scrobble.queue.len() {
+                rest.push(s.scrobble.queue[i].clone())
+            }
+            s.scrobble.queue = move rest
+            s.scrobble.sent += send_n
+            s.scrobble.error = ""
+            if send_n > 0 { s.notify("Scrobbled ${plural(send_n, "listen", "listens")}") }
+            save_scrobble_settings(s, mut cmds)
+            if s.scrobble.queue.len() > 0 { let _ = flush_scrobble(mut s) }
+        } else {
+            if status == 401 {
+                s.scrobble.error = "ListenBrainz rejected the token. Check your user token."
+            } else if err.len() > 0 {
+                s.scrobble.error = err.clone()
+            } else {
+                s.scrobble.error = "Could not reach ListenBrainz. Pending listens will retry."
+            }
+        }
         return
     }
     if kind == "lyrics_search" {

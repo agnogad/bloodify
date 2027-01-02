@@ -113,6 +113,7 @@ pub fn icon(mut v: native.View<Msg>, key: str, name: str, size: f32, color: nati
                 v.circle("c", 12.0, 12.0, 10.0, ICON_FILL)
                 v.path("p", "M8 8h2.5v8H8zm5.5 0H16v8h-2.5z", native.Shape { fill: .Solid(BLACK) })
             }
+            "scrobble" => v.path("p", "M12 2a10 10 0 0 0-1 19.95V20a8 8 0 1 1 2 0v1.95A10 10 0 0 0 12 2zm0 4a6 6 0 0 0-1 11.91V16a4 4 0 1 1 2 0v1.91A6 6 0 0 0 12 6zm0 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4z", ICON_FILL)
             _ => v.circle("c", 12.0, 12.0, 8.0, ICON_FILL)
         }
     }

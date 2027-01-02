@@ -271,6 +271,17 @@ pub enum Msg {
     ShareWrapped
     AskClearStats
     SaveQueueAsPlaylist
+    // Scrobbling
+    OpenScrobbling
+    CloseScrobbling
+    ScrobbleUsername(str)
+    ScrobbleToken(str)
+    ToggleScrobbling(bool)
+    SaveScrobbling
+    ScrobbleSendNow
+    ScrobbleClearQueue
+    ScrobbleTick
+    OpenListenBrainz
     // Player extras
     SleepTick
     AnimTick
@@ -991,6 +1002,25 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         .ShareWrapped => { cmds.share(wrapped_share_text(s)); s.notify("Wrapped shared"); cmds.haptic(.Light) }
         .AskClearStats => { s.open_confirm("Clear listening stats?", "This resets your play counts and total listening time on this device.", "Clear stats", "clear_stats", "") }
         .SaveQueueAsPlaylist => { save_queue_as_playlist(mut s, mut cmds) }
+        .OpenScrobbling => {
+            s.scrobble.show = true
+            s.scrobble.username_input = s.scrobble.username.clone()
+            s.scrobble.token_input = s.scrobble.token.clone()
+            s.scrobble.error = ""
+            s.downloads.show = false
+            s.history_open = false
+            s.stats.show = false
+            s.settings.show_settings = false
+        }
+        .CloseScrobbling => { s.scrobble.show = false }
+        .ScrobbleUsername(t) => { s.scrobble.username_input = move t }
+        .ScrobbleToken(t) => { s.scrobble.token_input = move t }
+        .ToggleScrobbling(on) => { toggle_scrobbling(mut s, on, mut cmds) }
+        .SaveScrobbling => { save_scrobble_form(mut s, mut cmds) }
+        .ScrobbleSendNow => { send_scrobbles_now(mut s, mut cmds) }
+        .ScrobbleClearQueue => { clear_scrobble_queue(mut s, mut cmds) }
+        .ScrobbleTick => { let _ = flush_scrobble(mut s) }
+        .OpenListenBrainz => { cmds.open_url("https://listenbrainz.org/settings/") }
         .SleepTick => { sleep_tick(mut s, mut cmds) }
         .AnimTick => { s.anim_tick = s.anim_tick + 1 }
         .SetSleepTimer(m) => { set_sleep_timer(mut s, m, mut cmds) }
@@ -1044,11 +1074,14 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
     if s.booted && !s.loaded_lyrics { v.call("load_lyrics", "storage", "get", "[\"youtify_lyrics_v1\"]") { move r => .StorageLoaded("lyrics", r.ok, r.body.clone()) } }
     if s.booted && !s.loaded_pins { v.call("load_pins", "storage", "get", "[\"youtify_pins_v1\"]") { move r => .StorageLoaded("pins", r.ok, r.body.clone()) } }
     if s.booted && !s.loaded_lyrics_font { v.call("load_lyrics_font", "storage", "get", "[\"youtify_lyrics_font_v1\"]") { move r => .StorageLoaded("lyrics_font", r.ok, r.body.clone()) } }
+    if s.booted && !s.loaded_scrobble { v.call("load_scrobble", "storage", "get", "[\"youtify_scrobble_v1\"]") { move r => .StorageLoaded("scrobble", r.ok, r.body.clone()) } }
 
     // Pending HTTP requests.
     for req in s.reqs {
         let headers: Vec<(str, str)> = []
-        if req.token && s.token.len() > 0 {
+        if req.kind == "scrobble" && s.scrobble.token.len() > 0 {
+            headers.push(("Authorization", "Token ${s.scrobble.token}"))
+        } else if req.token && s.token.len() > 0 {
             headers.push(("Authorization", "Bearer ${s.token}"))
         }
         if req.body.len() > 0 {
@@ -1082,6 +1115,9 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
     v.listen("download_events", "downloads", "event", "[]") { move r => .DownloadEvent(r.body.clone()) }
     if s.player.sleep_mode == "timer" && s.player.sleep_remaining > 0 {
         v.every("sleep_tick", 1000.0, .SleepTick)
+    }
+    if s.booted && s.scrobble.enabled && s.scrobble.token.len() > 0 && s.scrobble.queue.len() > 0 && !s.scrobble.sending && !has_req(s, "scrobble") {
+        v.every("scrobble_retry", 20000.0, .ScrobbleTick)
     }
     v.every("blood_anim", 200.0, .AnimTick)
 
@@ -1137,6 +1173,7 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
             if s.history_open { v.screen("history", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseHistory); history_screen(s, mut v) } }
             if s.stats.show { v.screen("stats", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseStats); stats_screen(s, mut v) } }
             if s.stats.wrapped_open { v.screen("wrapped", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseWrapped); wrapped_screen(s, mut v) } }
+            if s.scrobble.show { v.screen("scrobbling", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseScrobbling); scrobbling_screen(s, mut v) } }
             if s.settings.show_settings { v.screen("settings", native.Screen { title: "Settings", tint: BLOOD_BRIGHT, title_color: WHITE, bar: BLACK, background: BLACK }) { v => v.on_back(.CloseSettings); settings_screen(s, mut v) } }
             if s.settings.show_profile { v.screen("profile", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseProfile); profile_screen(s, mut v) } }
             if s.settings.show_taste { v.screen("taste", native.Screen { title: if s.settings.taste_step == 0 { "Choose artists" } else { "Choose podcasts" }, tint: BLOOD_BRIGHT, title_color: WHITE, bar: BLACK, background: BLACK }) { v => v.on_back(.TasteBack); taste_screen(s, mut v) } }

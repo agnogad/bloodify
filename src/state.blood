@@ -44,6 +44,7 @@ pub struct PlayerState {
     listened_ms: f32 = 0.0
     last_tick_pos: f32 = 0.0
     counted_id: str = ""
+    scrobble_id: str = ""
     listener_paused: bool = false
     last_drift_seek_ms: i64 = 0
     sleep_mode: str = ""
@@ -138,6 +139,37 @@ pub struct StatsState {
     items: Vec<PlayStat> = []
     total_plays: u64 = 0
     total_ms: u64 = 0
+}
+
+@derive(Eq, std.Json)
+pub struct ScrobbleEntry {
+    video: Video = Video {}
+    listened_at: u64 = 0
+    ms: u64 = 0
+}
+
+@derive(Eq, std.Json)
+pub struct ScrobblePersist {
+    enabled: bool = false
+    token: str = ""
+    username: str = ""
+    queue: Vec<ScrobbleEntry> = []
+    sent: u64 = 0
+}
+
+@derive(Eq, std.Json)
+pub struct ScrobbleUi {
+    show: bool = false
+    enabled: bool = false
+    token: str = ""
+    username: str = ""
+    queue: Vec<ScrobbleEntry> = []
+    sent: u64 = 0
+    username_input: str = ""
+    token_input: str = ""
+    error: str = ""
+    sending: bool = false
+    inflight: u64 = 0
 }
 
 @derive(Eq, std.Json)
@@ -377,6 +409,7 @@ pub struct State {
     loaded_recent_tracks: bool = false
     loaded_downloads: bool = false
     loaded_stats: bool = false
+    loaded_scrobble: bool = false
     loaded_lyrics: bool = false
     loaded_pins: bool = false
     loaded_lyrics_font: bool = false
@@ -402,6 +435,7 @@ pub struct State {
     lyrics: LyricsUi = LyricsUi {}
     lyrics_cache: Vec<LyricsCacheEntry> = []
     stats: StatsState = StatsState {}
+    scrobble: ScrobbleUi = ScrobbleUi {}
     history_open: bool = false
     incoming_invite: Option<IncomingRoomInvite> = .None
     // Artwork color cache & availability
@@ -607,6 +641,7 @@ pub fn State.play_list(mut s: State, videos: Vec<Video>, start: u64, title: str,
     s.player.listened_ms = 0.0
     s.player.last_tick_pos = 0.0
     s.player.counted_id = ""
+    s.player.scrobble_id = ""
     s.player.listener_paused = false
     if s.player.shuffle_mode == "smart" {
         s.player.shuffle_mode = "off"
@@ -842,6 +877,7 @@ pub fn State.start_current(mut s: State, mut cmds: native.Cmds<Msg>) {
         s.player.listened_ms = 0.0
         s.player.last_tick_pos = 0.0
         s.player.counted_id = ""
+        s.player.scrobble_id = ""
         if s.downloads.offline_mode && video.direct_audio().len() == 0 && s.download_path(video.id).len() == 0 {
             s.player.playing = false
             s.player.loading = false
