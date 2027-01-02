@@ -720,6 +720,7 @@ pub fn search_submit(mut s: State, mut cmds: native.Cmds<Msg>) {
     s.search.input = q.clone()
     s.search.query = q.clone()
     s.search.searched = true
+    s.search.filter = "All"
     s.search.suggestions = []
     s.search.error = ""
     push_recent_query(mut s, q.clone())

@@ -180,6 +180,7 @@ pub struct SearchState {
     suggest_for: str = ""
     next_page_token: str = ""
     has_more: bool = false
+    filter: str = "All"
     // Dedicated PlaylistSearchResultsScreen ("Show all" playlists)
     show_all_playlists: bool = false
     all_albums: Vec<MusicAlbum> = []

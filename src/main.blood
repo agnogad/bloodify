@@ -78,6 +78,7 @@ pub enum Msg {
     SearchClearRecentTracks
     SuggestTick(str)
     LoadMoreSearch
+    SearchFilter(str)
     OpenAllSearchPlaylists
     CloseAllSearchPlaylists
     LoadMoreAllSearchPlaylists
@@ -491,12 +492,14 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             s.search.next_page_token = ""
             s.search.has_more = false
             s.search.error = ""
+            s.search.filter = "All"
             cmds.animate()
         }
         .SearchRecent(q) => {
             s.search.active = true
             s.search.input = q.clone()
             s.search.query = q.clone()
+            s.search.filter = "All"
             s.search.suggestions = []
             push_recent_query(mut s, q.clone())
             s.save_recent(mut cmds)
@@ -539,6 +542,13 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         }
         .SuggestTick(q) => { search_suggest(mut s, q) }
         .LoadMoreSearch => { search_more(mut s) }
+        .SearchFilter(f) => {
+            if s.search.filter != f {
+                s.search.filter = move f
+                cmds.animate()
+                cmds.haptic(.Select)
+            }
+        }
         .OpenAllSearchPlaylists => { search_all_playlists_open(mut s) }
         .CloseAllSearchPlaylists => { s.search.show_all_playlists = false }
         .LoadMoreAllSearchPlaylists => { search_all_playlists_more(mut s) }

@@ -41,6 +41,36 @@ test "searching shows results and plays a track" {
     assert t.text("root_layer/nav/main/tabs/search/page/mini_wrap/mini_card/mini_row/tap/meta/title") == "Yellow"
 }
 
+test "search result filters songs and playlists" {
+    let t = native.Test.open<State, Msg>(initial_state(), draw, on)
+    t.open_tab("root_layer/nav/main/tabs/search")
+    t.type_text("${SP}/search_row/pill/search_field", "yellow")
+    t.submit("${SP}/search_row/pill/search_field")
+    let search = "{\"videos\":[{\"id\":\"f1\",\"title\":\"Yellow\",\"artist\":\"Coldplay\",\"duration\":\"4:29\"},{\"id\":\"f2\",\"title\":\"Fix You\",\"artist\":\"Coldplay\",\"duration\":\"4:55\"}],\"albums\":[{\"playlistId\":\"pl1\",\"title\":\"Coldplay Best\",\"artist\":\"Coldplay\",\"coverVideoId\":\"f1\"}],\"communityPlaylists\":[{\"id\":\"cp1\",\"name\":\"Chill Mix\",\"ownerName\":\"Maya\",\"trackCount\":8,\"coverVideoId\":\"f2\"}]}"
+    t.reply("http", 200, search)
+    assert t.text("${SP}/search_scroll/res_filters/rf_All/p/l") == "All 4"
+    assert t.text("${SP}/search_scroll/res_filters/rf_Songs/p/l") == "Songs 2"
+    assert t.text("${SP}/search_scroll/res_filters/rf_Playlists/p/l") == "Playlists 2"
+    assert t.has("${SP}/search_scroll/res_f1")
+    assert t.has("${SP}/search_scroll/pl_head")
+    assert t.has("${SP}/search_scroll/cards/sc_0")
+    assert t.has("${SP}/search_scroll/cards/sc_1")
+    t.tap("${SP}/search_scroll/res_filters/rf_Playlists/p")
+    assert t.app.state.search.filter == "Playlists"
+    assert !t.has("${SP}/search_scroll/res_f1")
+    assert t.has("${SP}/search_scroll/pl_head")
+    assert t.has("${SP}/search_scroll/cards/sc_1")
+    t.tap("${SP}/search_scroll/res_filters/rf_Songs/p")
+    assert t.app.state.search.filter == "Songs"
+    assert t.has("${SP}/search_scroll/res_f1")
+    assert t.has("${SP}/search_scroll/res_f2")
+    assert !t.has("${SP}/search_scroll/pl_head")
+    t.tap("${SP}/search_scroll/res_filters/rf_Playlists/p")
+    t.tap("${SP}/search_row/back")
+    assert t.app.state.search.filter == "All"
+    assert !t.has("${SP}/search_scroll/res_f1")
+}
+
 test "liking a search result saves it" {
     let t = native.Test.open<State, Msg>(initial_state(), draw, on)
     t.open_tab("root_layer/nav/main/tabs/search")

@@ -194,17 +194,32 @@ priv fn results_body(s: State, mut v: native.View<Msg>) {
         empty_state(mut v, "empty", "No songs found", "Try searching for another artist, song or album.")
         return
     }
+    let playlist_total = s.search.albums.len() + s.search.community.len()
+    let all_total = videos.len() + playlist_total
+    let filter = s.search.filter.clone()
+    let show_songs = filter == "All" || filter == "Songs"
+    let show_lists = filter == "All" || filter == "Playlists"
+    v.strip("res_filters", native.Style { height: 44.0, padding_left: 16.0, padding_right: 8.0, padding_bottom: 4.0 }, native.ScrollOptions { bars: false }, { v =>
+        for label in ["All", "Songs", "Playlists"] {
+            let count = if label == "All" { all_total } else if label == "Songs" { videos.len() } else { playlist_total }
+            v.col("rf_${label}", native.Style { padding_right: 8.0 }) { v =>
+                pill(mut v, "p", "${label} $count", s.search.filter == label, .SearchFilter(label.clone()))
+            }
+        }
+    })
     let first = if videos.len() > 5 { 5u64 } else { videos.len() }
-    let i = 0u64
-    while i < first {
-        let video = videos[i].clone()
-        let liked = s.is_favorite(video.id.clone())
-        let is_cur = s.is_playing_video(video.id.clone())
-        track_row_state(mut v, "res_${video.id}", i, video.clone(), liked, true, is_cur, s.player.playing, false, .PlaySearch(i), .OpenSongSheet(video.clone()), .ToggleFavorite(video.clone()))
-        i += 1
+    if show_songs {
+        let i = 0u64
+        while i < first {
+            let video = videos[i].clone()
+            let liked = s.is_favorite(video.id.clone())
+            let is_cur = s.is_playing_video(video.id.clone())
+            track_row_state(mut v, "res_${video.id}", i, video.clone(), liked, true, is_cur, s.player.playing, false, .PlaySearch(i), .OpenSongSheet(video.clone()), .ToggleFavorite(video.clone()))
+            i += 1
+        }
     }
     let cards = search_cards(s)
-    if cards.len() > 0 {
+    if show_lists && cards.len() > 0 {
         v.row("pl_head", native.Style { dir: .Row, align: .Center, justify: .Between, padding_left: 18.0, padding_right: 14.0, padding_top: 14.0, padding_bottom: 10.0 }) { v =>
             v.text("t", "Playlists", native.Style { font_size: 16.0, weight: .Bold, color: WHITE })
             v.col("all", native.Style { padding_x: 8.0, padding_y: 4.0, press_opacity: 0.6 }) { v =>
@@ -222,7 +237,7 @@ priv fn results_body(s: State, mut v: native.View<Msg>) {
             if cards.len() == 1 { v.space("fill", native.Style { flex: 1.0 }) }
         }
     }
-    if videos.len() > 5 {
+    if show_songs && videos.len() > 5 {
         let j = 5u64
         while j < videos.len() {
             let video = videos[j].clone()
@@ -232,9 +247,14 @@ priv fn results_body(s: State, mut v: native.View<Msg>) {
             j += 1
         }
     }
-    if s.search.loading {
+    if filter == "Songs" && videos.len() == 0 {
+        empty_state(mut v, "filter_empty", "No songs found", "Try another filter or search for something else.")
+    } else if filter == "Playlists" && cards.len() == 0 {
+        empty_state(mut v, "filter_empty", "No playlists found", "Try another filter or search for something else.")
+    }
+    if show_songs && s.search.loading {
         spinner_box(mut v, "more_spin", GREEN)
-    } else if s.search.has_more {
+    } else if show_songs && s.search.has_more {
         v.col("more_btn", native.Style { padding_x: 18.0, padding_y: 12.0 }) { v =>
             ghost_button(mut v, "load_more", "Load more", .LoadMoreSearch)
         }

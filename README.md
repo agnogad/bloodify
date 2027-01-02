@@ -9,7 +9,7 @@
   <img src="https://img.shields.io/badge/Blood-0.0.27-8B0000?style=for-the-badge" alt="Blood 0.0.27" />
   <img src="https://img.shields.io/badge/Runtime-Blood%20Native%20Plasma-1A080C?style=for-the-badge" alt="Blood Native Plasma" />
   <img src="https://img.shields.io/badge/Architecture-ARM64--v8a-2B0A10?style=for-the-badge" alt="ARM64" />
-  <img src="https://img.shields.io/badge/Tests-44%2F44%20Passing-CC0A16?style=for-the-badge" alt="44/44 Tests Passing" />
+  <img src="https://img.shields.io/badge/Tests-45%2F45%20Passing-CC0A16?style=for-the-badge" alt="45/45 Tests Passing" />
 </p>
 
 <p align="center">
@@ -69,7 +69,7 @@ Migrating Bloodify from an Expo / React Native wrapper to a standalone **Blood N
 - **Full-Screen & Mini Player:** Spring-animated full-screen player with swipe-down / button collapse physics, live animated equalizer bars, dynamic artwork-tinted deep crimson gradients, continuous scrubber + tap-to-seek, 3-state shuffle (`Off` / `Shuffle` / `Smart Shuffle`), repeat modes, and manual queue management with upcoming shuffle, sort, duplicate cleanup and clear tools.
 - **Home Speed Dial & Personal Library:** Pin songs and playlists to a persistent Home speed-dial grid, jump back into liked songs, and browse synced search, playlists, history and offline downloads.
 - **SimpMusic-Inspired Extras:** Listening Wrapped with top artists/tracks and shareable personality stats, song radio queues built from server recommendations, Home Quick Picks with shuffle refresh and play-all, shareable synced lyrics with timing offset, tap-to-seek lines and three text sizes, and spring motion across tabs, cards, sheets and screens.
-- **Instant Search:** Real-time debounced search suggestions, song & playlist search, recent searches, and direct YouTube URL handling (`bloodify://` & `youtify://` deep links).
+- **Instant Search:** Real-time debounced search suggestions, song & playlist search, animated result filters (All / Songs / Playlists), recent searches, and direct YouTube URL handling (`bloodify://` & `youtify://` deep links).
 - **Library & Playlists:** Liked songs, user playlists (create, rename, reorder, delete, privacy toggle), liked albums/playlists, listening history, track availability checks, and Spotify playlist preview & batch import.
 - **Real-Time Listening Rooms & Friends:** Create or join shared listening rooms synced over native Server-Sent Events (`BloodifySse`), live member presence, queue voting/reordering, host heartbeat sync, friend requests, and instant room invites.
 - **Account & Settings:** OTP-verified authentication flow, profile editing, taste onboarding, swipe gesture preferences, update checker, and persistent local storage.
