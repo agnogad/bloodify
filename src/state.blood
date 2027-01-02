@@ -117,12 +117,33 @@ pub struct LyricsCacheEntry {
     instrumental: bool = false
 }
 
+@derive(Copy, Eq, std.Json)
+pub struct ListenEvent {
+    at: u64 = 0
+    ms: u64 = 0
+    hour: u64 = 0
+    weekday: u64 = 0
+    day: u64 = 0
+}
+
+@derive(Copy, Eq)
+pub struct ListenSummary {
+    events: u64 = 0
+    sessions: u64 = 0
+    longest_ms: u64 = 0
+    average_ms: u64 = 0
+    total_ms: u64 = 0
+    peak_hour: u64 = 0
+    top_weekday: u64 = 0
+}
+
 @derive(Eq, std.Json)
 pub struct PlayStat {
     video: Video = Video {}
     plays: u64 = 0
     ms: u64 = 0
     last_at: u64 = 0
+    events: Vec<ListenEvent> = []
 }
 
 @derive(Eq, std.Json)

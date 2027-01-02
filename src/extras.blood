@@ -1282,21 +1282,65 @@ pub fn format_listen_time(ms: u64) -> str {
     }
 }
 
+pub fn weekday_num(w: native.Weekday) -> u64 {
+    match w {
+        .Sunday => 0
+        .Monday => 1
+        .Tuesday => 2
+        .Wednesday => 3
+        .Thursday => 4
+        .Friday => 5
+        .Saturday => 6
+    }
+}
+
+pub fn weekday_name(w: u64) -> str {
+    if w == 0 { "Sunday" }
+    else if w == 1 { "Monday" }
+    else if w == 2 { "Tuesday" }
+    else if w == 3 { "Wednesday" }
+    else if w == 4 { "Thursday" }
+    else if w == 5 { "Friday" }
+    else { "Saturday" }
+}
+
+pub fn format_hour(h: u64) -> str {
+    let hh = h % 24
+    if hh < 10 { "0${hh}:00" } else { "${hh}:00" }
+}
+
 pub fn State.record_play_stat(mut s: State, video: Video, ms: u64, mut cmds: native.Cmds<Msg>) {
     if video.id.len() == 0 { return }
     let found = -1i64
     for i in 0..s.stats.items.len() {
         if s.stats.items[i].video.id == video.id { found = i.to_i64() }
     }
+    let now = cmds.time().to_u64()
+    let clock = cmds.clock()
     let add = if ms > 0 { ms } else { (parse_duration(video.duration) * 1000.0).to_u64() }
+    let event = ListenEvent {
+        at: now,
+        ms: add,
+        hour: clock.hour.to_u64(),
+        weekday: weekday_num(clock.weekday),
+        day: (clock.year * 10000 + clock.month * 100 + clock.day).to_u64()
+    }
     if found >= 0 {
         let idx = found.to_u64()
         s.stats.items[idx].plays += 1
         s.stats.items[idx].ms += add
-        s.stats.items[idx].last_at = cmds.time().to_u64()
+        s.stats.items[idx].last_at = now
         s.stats.items[idx].video = video.clone()
+        if s.stats.items[idx].events.len() >= 40 {
+            let kept: Vec<ListenEvent> = []
+            for j in 1..s.stats.items[idx].events.len() {
+                kept.push(s.stats.items[idx].events[j])
+            }
+            s.stats.items[idx].events = move kept
+        }
+        s.stats.items[idx].events.push(event)
     } else {
-        s.stats.items.push(PlayStat { video: video.clone(), plays: 1, ms: add, last_at: cmds.time().to_u64() })
+        s.stats.items.push(PlayStat { video: video.clone(), plays: 1, ms: add, last_at: now, events: [event] })
     }
     s.stats.total_plays += 1
     s.stats.total_ms += add
@@ -1320,6 +1364,111 @@ pub fn clear_stats(mut s: State, mut cmds: native.Cmds<Msg>) {
     s.stats.total_ms = 0
     cmds.forget("youtify_stats_v1")
     s.notify("Listening stats cleared")
+}
+
+pub fn listen_events(s: State) -> Vec<ListenEvent> {
+    let out: Vec<ListenEvent> = []
+    for it in s.stats.items {
+        for e in it.events { out.push(e) }
+    }
+    out
+}
+
+pub fn listen_hour_counts(s: State) -> Vec<u64> {
+    let counts: Vec<u64> = []
+    for i in 0..24 { counts.push(0) }
+    for it in s.stats.items {
+        for e in it.events {
+            let h = if e.hour < 24 { e.hour } else { 0 }
+            counts[h] += 1
+        }
+    }
+    counts
+}
+
+pub fn listen_weekday_counts(s: State) -> Vec<u64> {
+    let counts: Vec<u64> = []
+    for i in 0..7 { counts.push(0) }
+    for it in s.stats.items {
+        for e in it.events {
+            let d = if e.weekday < 7 { e.weekday } else { 0 }
+            counts[d] += 1
+        }
+    }
+    counts
+}
+
+pub fn listen_summary(s: State) -> ListenSummary {
+    let events = listen_events(s)
+    if events.len() == 0 { return ListenSummary {} }
+    let sorted: Vec<ListenEvent> = []
+    for i in 0..events.len() { sorted.push(ListenEvent {}) }
+    for i in 0..events.len() {
+        let item = events[i]
+        let j = i.to_i64() - 1
+        while j >= 0 {
+            if sorted[j.to_u64()].at > item.at {
+                sorted[(j + 1).to_u64()] = sorted[j.to_u64()]
+                j -= 1
+            } else {
+                break
+            }
+        }
+        sorted[(j + 1).to_u64()] = item
+    }
+    let gap: u64 = 1800000
+    let sessions: u64 = 1
+    let total_dur: u64 = 0
+    let longest: u64 = 0
+    let cur_start = sorted[0].at
+    let cur_end = sorted[0].at + sorted[0].ms
+    let active_end = cur_end
+    let i = 1u64
+    while i < sorted.len() {
+        let e = sorted[i]
+        let e_end = e.at + e.ms
+        if e.at <= active_end + gap {
+            if e_end > active_end { active_end = e_end }
+        } else {
+            let dur = active_end - cur_start
+            total_dur += dur
+            if dur > longest { longest = dur }
+            sessions += 1
+            cur_start = e.at
+            active_end = e_end
+        }
+        i += 1
+    }
+    let dur = active_end - cur_start
+    total_dur += dur
+    if dur > longest { longest = dur }
+    let hours = listen_hour_counts(s)
+    let peak = 0u64
+    let peak_count = 0u64
+    for h in 0..24 {
+        if hours[h] > peak_count {
+            peak_count = hours[h]
+            peak = h
+        }
+    }
+    let days = listen_weekday_counts(s)
+    let top_day = 0u64
+    let top_count = 0u64
+    for d in 0..7 {
+        if days[d] > top_count {
+            top_count = days[d]
+            top_day = d
+        }
+    }
+    ListenSummary {
+        events: events.len(),
+        sessions,
+        longest_ms: longest,
+        average_ms: if sessions > 0 { total_dur / sessions } else { 0 },
+        total_ms: total_dur,
+        peak_hour: peak,
+        top_weekday: top_day
+    }
 }
 
 pub fn sorted_stat_indices(items: Vec<PlayStat>) -> Vec<u64> {
@@ -1382,10 +1531,78 @@ pub fn artist_stats(s: State) -> Vec<ArtistStat> {
     out
 }
 
+priv fn wrapped_metric(mut v: native.View<Msg>, key: str, value: str, label: str) {
+    v.col(key, native.Style { flex: 1.0, padding: 12.0, radius: 12.0, background: SURFACE, border_width: 1.0, border_color: SEP, gap: 2.0 }) { v =>
+        v.lines("v", value.clone(), 1, native.Style { font_size: 13.0, weight: .Heavy, color: WHITE })
+        v.text("l", label.clone(), native.Style { font_size: 10.0, color: MUTED })
+    }
+}
+
+priv fn weekday_letter(w: u64) -> str {
+    if w == 0 || w == 6 { "S" }
+    else if w == 1 { "M" }
+    else if w == 2 || w == 4 { "T" }
+    else if w == 3 { "W" }
+    else { "F" }
+}
+
+priv fn stats_clock_card(s: State, summary: ListenSummary, mut v: native.View<Msg>) {
+    let counts = listen_hour_counts(s)
+    let maxc = 0u64
+    for c in counts { if c > maxc { maxc = c } }
+    let peak = summary.peak_hour
+    v.col("stats_clock", native.Style { padding: 14.0, radius: 14.0, background: CARD_BG, border_width: 1.0, border_color: SEP, gap: 10.0 }) { v =>
+        v.row("ch", native.Style { dir: .Row, align: .Center, justify: .Between }) { v =>
+            v.text("t", "Listening clock", native.Style { font_size: 14.5, weight: .Heavy, color: WHITE })
+            v.text("p", "Peak ${format_hour(peak)}", native.Style { font_size: 11.5, weight: .Bold, color: GREEN })
+        }
+        v.row("bars", native.Style { dir: .Row, align: .End, gap: 2.0, height: 58.0 }) { v =>
+            for h in 0..24 {
+                let c = counts[h]
+                let bh = if maxc == 0 || c == 0 { 2.0 } else { 4.0 + c.to_f32() / maxc.to_f32() * 46.0 }
+                let is_peak = c > 0 && h == peak
+                v.col("h_$h", native.Style { flex: 1.0, height: 58.0, justify: .End }) { v =>
+                    v.space("b", native.Style { height: bh, radius: 2.0, background: if is_peak { BLOOD_BRIGHT } else if c > 0 { GREEN.fade(0.75) } else { SEP.fade(0.5) } })
+                }
+            }
+        }
+        v.row("labels", native.Style { dir: .Row, align: .Center, justify: .Between }) { v =>
+            for label in ["12a", "6a", "12p", "6p", "11p"] {
+                v.text("l_$label", label.clone(), native.Style { font_size: 9.5, color: MUTED })
+            }
+        }
+    }
+}
+
+priv fn stats_days_card(s: State, summary: ListenSummary, mut v: native.View<Msg>) {
+    let counts = listen_weekday_counts(s)
+    let maxc = 0u64
+    for c in counts { if c > maxc { maxc = c } }
+    let top = summary.top_weekday
+    v.col("stats_days", native.Style { padding: 14.0, radius: 14.0, background: CARD_BG, border_width: 1.0, border_color: SEP, gap: 10.0 }) { v =>
+        v.row("head", native.Style { dir: .Row, align: .Center, justify: .Between }) { v =>
+            v.text("t", "Listening days", native.Style { font_size: 14.5, weight: .Heavy, color: WHITE })
+            v.text("p", "Favorite · ${weekday_name(top)}", native.Style { font_size: 11.5, weight: .Bold, color: GREEN })
+        }
+        v.row("days", native.Style { dir: .Row, align: .End, gap: 8.0, height: 52.0 }) { v =>
+            for d in 0..7 {
+                let c = counts[d]
+                let bh = if maxc == 0 || c == 0 { 2.0 } else { 4.0 + c.to_f32() / maxc.to_f32() * 28.0 }
+                let is_top = c > 0 && d == top
+                v.col("d_$d", native.Style { flex: 1.0, height: 52.0, justify: .End, align: .Center, gap: 4.0 }) { v =>
+                    v.space("bar", native.Style { width_pct: 100.0, height: bh, radius: 3.0, background: if is_top { BLOOD_BRIGHT } else if c > 0 { GREEN.fade(0.75) } else { SEP.fade(0.5) } })
+                    v.text("l", weekday_letter(d), native.Style { font_size: 9.5, weight: if is_top { .Bold } else { .Medium }, color: if is_top { WHITE } else { MUTED } })
+                }
+            }
+        }
+    }
+}
+
 pub fn stats_screen(s: State, mut v: native.View<Msg>) {
     let top = v.env.top
     let bottom = v.env.bottom
     let count = s.stats.items.len()
+    let summary = listen_summary(s)
     let now = v.time()
     let beat = pulse_wave(now)
     let breath = breath_wave(now)
@@ -1405,6 +1622,10 @@ pub fn stats_screen(s: State, mut v: native.View<Msg>) {
                 v.text("s", "Your music over time", native.Style { font_size: 11.5, color: MUTED })
             }
             if count > 0 {
+                v.col("stats_share", native.Style { width: 36.0, height: 36.0, radius: 18.0, background: FIELD_BG, align: .Center, justify: .Center, press_opacity: 0.7 }) { v =>
+                    v.on_press(.ShareStats)
+                    icon(mut v, "i", "share", 18.0, WHITE)
+                }
                 v.col("stats_clear", native.Style { padding_x: 12.0, padding_y: 7.0, radius: 15.0, background: FIELD_BG, press_opacity: 0.7 }) { v =>
                     v.on_press(.AskClearStats)
                     v.text("l", "Clear", native.Style { font_size: 12.0, weight: .Bold, color: RED })
@@ -1424,6 +1645,28 @@ pub fn stats_screen(s: State, mut v: native.View<Msg>) {
                         v.text("t", "Open your Wrapped", native.Style { flex: 1.0, font_size: 13.5, weight: .Bold, color: WHITE })
                         icon(mut v, "go", "chevron", 16.0, WHITE)
                     }
+                    if count > 0 {
+                        let replay_sc = v.spring("stats_replay_sc", 1.0, native.BOUNCY)
+                        v.row("replay_btn", native.Style { dir: .Row, align: .Center, gap: 8.0, margin_top: 8.0, padding_x: 14.0, padding_y: 10.0, radius: 20.0, background: GREEN.fade(0.16), border_width: 1.0, border_color: GREEN.fade(0.45), scale: replay_sc, press_opacity: 0.78, press_scale: 0.96 }) { v =>
+                            v.on_press(.PlayReplayTrack(0))
+                            icon(mut v, "i", "history", 17.0, GREEN)
+                            v.text("t", "Play Replay Mix", native.Style { flex: 1.0, font_size: 13.5, weight: .Bold, color: GREEN })
+                            icon(mut v, "go", "chevron", 16.0, GREEN)
+                        }
+                    }
+                }
+                if summary.events > 0 {
+                    v.text("insights_t", "Listening insights", native.Style { font_size: 15.0, weight: .Heavy, color: WHITE, padding_top: 2.0 })
+                    stats_clock_card(s, summary, mut v)
+                    v.col("stats_sessions", native.Style { padding: 14.0, radius: 14.0, background: CARD_BG, border_width: 1.0, border_color: SEP, gap: 10.0 }) { v =>
+                        v.text("t", "Listening sessions", native.Style { font_size: 14.5, weight: .Heavy, color: WHITE })
+                        v.row("cells", native.Style { dir: .Row, gap: 8.0 }) { v =>
+                            wrapped_metric(mut v, "sessions", "${summary.sessions}", "Sessions")
+                            wrapped_metric(mut v, "longest", format_listen_time(summary.longest_ms), "Longest")
+                            wrapped_metric(mut v, "average", format_listen_time(summary.average_ms), "Average")
+                        }
+                    }
+                    stats_days_card(s, summary, mut v)
                 }
                 if count == 0 {
                     v.col("stats_empty", native.Style { padding: 26.0, align: .Center, gap: 8.0 }) { v =>
@@ -1503,7 +1746,21 @@ pub fn wrapped_personality(s: State) -> str {
 pub fn wrapped_share_text(s: State) -> str {
     let top = s.top_stat()
     let track = if top is .Some(it) { it.video.title.clone() } else { "nothing yet" }
-    "My Bloodify Wrapped\n${format_listen_time(s.stats.total_ms)} listened · ${plural(s.stats.total_plays, "play", "plays")}\nTop artist: ${s.top_artist_name()}\nTop track: ${track}\nPersonality: ${wrapped_personality(s)}\n— via Bloodify"
+    let summary = listen_summary(s)
+    let rhythm = if summary.events > 0 { "\nPeak hour: ${format_hour(summary.peak_hour)} · Favorite day: ${weekday_name(summary.top_weekday)}" } else { "" }
+    "My Bloodify Wrapped\n${format_listen_time(s.stats.total_ms)} listened · ${plural(s.stats.total_plays, "play", "plays")}\nTop artist: ${s.top_artist_name()}\nTop track: ${track}\nPersonality: ${wrapped_personality(s)}$rhythm\n— via Bloodify"
+}
+
+pub fn stats_receipt_text(s: State) -> str {
+    let top = s.top_stat()
+    let track = if top is .Some(it) { "${it.video.title} — ${it.video.artist}" } else { "nothing yet" }
+    let summary = listen_summary(s)
+    let rhythm = if summary.events > 0 {
+        "\nSessions: ${summary.sessions} · Peak hour: ${format_hour(summary.peak_hour)} · Favorite day: ${weekday_name(summary.top_weekday)}"
+    } else {
+        ""
+    }
+    "My Bloodify listening receipt\n${format_listen_time(s.stats.total_ms)} listened · ${plural(s.stats.total_plays, "play", "plays")} · ${plural(s.stats.items.len(), "song", "songs")}\nTop artist: ${s.top_artist_name()}\nTop track: $track$rhythm\n— via Bloodify"
 }
 
 pub fn wrapped_screen(s: State, mut v: native.View<Msg>) {
@@ -1523,6 +1780,7 @@ pub fn wrapped_screen(s: State, mut v: native.View<Msg>) {
     let hero_edge = BLOOD_GLOSS.mix(BLOOD_BRIGHT, breath)
     let count = s.stats.items.len()
     let top_stat = s.top_stat()
+    let summary = listen_summary(s)
     v.col("wrapped_root", native.Style { flex: 1.0, background: BLACK, padding_top: top, move_y: page_y, opacity: page_op }) { v =>
         v.row("wrapped_head", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_left: 8.0, padding_right: 14.0, height: 54.0 }) { v =>
             v.col("back", native.Style { width: 42.0, height: 42.0, align: .Center, justify: .Center, press_opacity: 0.6, press_scale: 0.86 }) { v =>
@@ -1562,6 +1820,13 @@ pub fn wrapped_screen(s: State, mut v: native.View<Msg>) {
                         v.text("l", "Your listening personality", native.Style { font_size: 11.5, weight: .Bold, color: MUTED, letter_spacing: 0.6 })
                         v.text("t", wrapped_personality(s), native.Style { font_size: 22.0, weight: .Heavy, color: WHITE })
                         v.text("s", "Built from ${plural(s.stats.total_plays, "play", "plays")} and ${plural(count, "track", "tracks")}.", native.Style { font_size: 12.0, color: MUTED })
+                    }
+                    if summary.events > 0 {
+                        v.row("wrapped_rhythm", native.Style { dir: .Row, gap: 8.0 }) { v =>
+                            wrapped_metric(mut v, "peak", format_hour(summary.peak_hour), "Peak hour")
+                            wrapped_metric(mut v, "day", weekday_name(summary.top_weekday), "Favorite day")
+                            wrapped_metric(mut v, "sessions", "${summary.sessions}", "Sessions")
+                        }
                     }
                     v.row("wrapped_artist_card", native.Style { align: .Center, gap: 14.0, padding: 16.0, radius: 14.0, background: CARD_BG, border_width: 1.0, border_color: SEP, scale: artist_sc }) { v =>
                         v.col("ic", native.Style { width: 48.0, height: 48.0, radius: 24.0, background: BLOOD_DEEP, gradient_to: GREEN, gradient_angle: 145.0, align: .Center, justify: .Center }) { v =>

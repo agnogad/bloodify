@@ -957,6 +957,8 @@ test "listening stats record, show and clear" {
     assert t.app.state.stats.total_ms == 61000
     assert t.app.state.stats.items.len() == 1
     assert t.app.state.stats.items[0].plays == 1
+    assert t.app.state.stats.items[0].events.len() == 1
+    assert t.app.state.stats.items[0].events[0].ms == 61000
     t.open_tab("root_layer/nav/main/tabs/library")
     t.tap("${LP}/lib_extras/lib_stats")
     assert t.has("root_layer/nav/stats/stats_root")
@@ -1862,4 +1864,134 @@ test "settings search filters rows and clears" {
     assert t.has("${st}/account")
     assert t.has("${st}/about")
     assert !t.has("${st}/set_empty")
+}
+
+test "listening analytics show clock, sessions, days and share receipt" {
+    let s = initial_state()
+    let v1 = Video { id: "an1", title: "Analytics One", artist: "Night Artist", duration: "3:00" }
+    let v2 = Video { id: "an2", title: "Analytics Two", artist: "Morning Artist", duration: "3:00" }
+    let base = 1700000000000u64
+    s.stats.items = [
+        PlayStat {
+            video: v1.clone(),
+            plays: 3,
+            ms: 540000,
+            last_at: base + 7200000,
+            events: [
+                ListenEvent { at: base, ms: 180000, hour: 21, weekday: 5, day: 20270101 },
+                ListenEvent { at: base + 180000, ms: 180000, hour: 22, weekday: 5, day: 20270101 },
+                ListenEvent { at: base + 7200000, ms: 180000, hour: 21, weekday: 5, day: 20270101 }
+            ]
+        },
+        PlayStat {
+            video: v2.clone(),
+            plays: 1,
+            ms: 180000,
+            last_at: base + 86400000,
+            events: [ListenEvent { at: base + 86400000, ms: 180000, hour: 9, weekday: 6, day: 20270102 }]
+        }
+    ]
+    s.stats.total_plays = 4
+    s.stats.total_ms = 720000
+    let summary = listen_summary(s)
+    assert summary.events == 4
+    assert summary.sessions == 3
+    assert summary.longest_ms == 360000
+    assert summary.average_ms == 240000
+    assert summary.total_ms == 720000
+    assert summary.peak_hour == 21
+    assert summary.top_weekday == 5
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.open_tab("root_layer/nav/main/tabs/library")
+    t.tap("${LP}/lib_extras/lib_stats")
+    let sb = "root_layer/nav/stats/stats_root/stats_scroll/stats_body"
+    assert t.has("${sb}/stats_clock")
+    assert t.text("${sb}/stats_clock/ch/p") == "Peak 21:00"
+    assert t.has("${sb}/stats_clock/bars/h_21")
+    assert t.text("${sb}/stats_sessions/cells/sessions/v") == "3"
+    assert t.text("${sb}/stats_sessions/cells/longest/v") == "6m"
+    assert t.text("${sb}/stats_sessions/cells/average/v") == "4m"
+    assert t.text("${sb}/stats_days/head/p") == "Favorite · Friday"
+    assert t.text("${sb}/stats_days/days/d_5/l") == "F"
+    assert t.has("${sb}/stats_hero/replay_btn")
+    // Share receipt from the stats header
+    t.tap("root_layer/nav/stats/stats_root/stats_head/stats_share")
+    let shared = t.called("share", "text")
+    assert shared.contains("My Bloodify listening receipt")
+    assert shared.contains("Sessions: 3")
+    assert shared.contains("Peak hour: 21:00")
+    assert shared.contains("Favorite day: Friday")
+    assert t.app.state.toast == "Listening receipt shared"
+    // Play Replay Mix from the stats hero
+    t.tap("${sb}/stats_hero/replay_btn")
+    assert t.app.state.player.queue_title == "Replay Mix"
+    assert t.app.state.player.queue.len() == 2
+    assert t.app.state.player.queue[0].id == "an1"
+    // Clearing stats also removes listening insights
+    t.tap("root_layer/nav/stats/stats_root/stats_head/stats_clear")
+    t.tap("root_layer/confirm_backdrop/confirm_card/acts/ok")
+    assert t.app.state.stats.items.len() == 0
+    assert !t.has("${sb}/stats_clock")
+    assert !t.has("${sb}/stats_sessions")
+    assert !t.has("${sb}/stats_days")
+    assert t.has("${sb}/stats_empty")
+}
+
+test "wrapped shows listening rhythm and shares peak hour" {
+    let s = initial_state()
+    let v = Video { id: "wr9", title: "Rhythm Song", artist: "Rhythm Artist", duration: "3:00" }
+    let base = 1700000000000u64
+    s.stats.items = [
+        PlayStat {
+            video: v.clone(),
+            plays: 3,
+            ms: 540000,
+            last_at: base,
+            events: [
+                ListenEvent { at: base, ms: 180000, hour: 20, weekday: 3, day: 20270101 },
+                ListenEvent { at: base + 7200000, ms: 180000, hour: 20, weekday: 3, day: 20270101 },
+                ListenEvent { at: base + 90000000, ms: 180000, hour: 8, weekday: 1, day: 20270102 }
+            ]
+        }
+    ]
+    s.stats.total_plays = 3
+    s.stats.total_ms = 540000
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.open_tab("root_layer/nav/main/tabs/library")
+    t.tap("${LP}/lib_extras/lib_stats")
+    let sb = "root_layer/nav/stats/stats_root/stats_scroll/stats_body"
+    t.tap("${sb}/stats_hero/wrapped_btn")
+    let wb = "root_layer/nav/wrapped/wrapped_root/wrapped_scroll/wrapped_body"
+    assert t.has("${wb}/wrapped_rhythm")
+    assert t.text("${wb}/wrapped_rhythm/peak/v") == "20:00"
+    assert t.text("${wb}/wrapped_rhythm/day/v") == "Wednesday"
+    assert t.text("${wb}/wrapped_rhythm/sessions/v") == "3"
+    t.tap("root_layer/nav/wrapped/wrapped_root/wrapped_head/wrapped_share")
+    let shared = t.called("share", "text")
+    assert shared.contains("Peak hour: 20:00")
+    assert shared.contains("Favorite day: Wednesday")
+}
+
+test "listening events restore from saved stats" {
+    let s = initial_state()
+    s.booted = true
+    s.loaded_auth = true
+    s.loaded_player = true
+    s.loaded_favs = true
+    s.loaded_liked = true
+    s.loaded_pls = true
+    s.loaded_settings = true
+    s.loaded_recent = true
+    s.loaded_recent_tracks = true
+    s.loaded_downloads = true
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.reply("storage", 200, "[{\"video\":{\"id\":\"evx\",\"title\":\"Saved Event Song\",\"artist\":\"Artist\",\"duration\":\"2:00\"},\"plays\":2,\"ms\":240000,\"last_at\":1700000000000,\"events\":[{\"at\":1700000000000,\"ms\":120000,\"hour\":14,\"weekday\":2,\"day\":20270101},{\"at\":1700007200000,\"ms\":120000,\"hour\":14,\"weekday\":2,\"day\":20270101}]}]")
+    assert t.app.state.loaded_stats
+    assert t.app.state.stats.items.len() == 1
+    assert t.app.state.stats.items[0].events.len() == 2
+    let summary = listen_summary(t.app.state)
+    assert summary.events == 2
+    assert summary.sessions == 2
+    assert summary.peak_hour == 14
+    assert summary.top_weekday == 2
 }

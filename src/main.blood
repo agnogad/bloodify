@@ -271,6 +271,7 @@ pub enum Msg {
     OpenWrapped
     CloseWrapped
     ShareWrapped
+    ShareStats
     AskClearStats
     SaveQueueAsPlaylist
     // Scrobbling
@@ -1016,7 +1017,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         .OpenWrapped => { s.stats.wrapped_open = true }
         .CloseWrapped => { s.stats.wrapped_open = false }
         .ShareWrapped => { cmds.share(wrapped_share_text(s)); s.notify("Wrapped shared"); cmds.haptic(.Light) }
-        .AskClearStats => { s.open_confirm("Clear listening stats?", "This resets your play counts and total listening time on this device.", "Clear stats", "clear_stats", "") }
+        .ShareStats => { cmds.share(stats_receipt_text(s)); s.notify("Listening receipt shared"); cmds.haptic(.Light) }
+        .AskClearStats => { s.open_confirm("Clear listening stats?", "This resets your play counts, listening time and listening insights on this device.", "Clear stats", "clear_stats", "") }
         .SaveQueueAsPlaylist => { save_queue_as_playlist(mut s, mut cmds) }
         .OpenScrobbling => {
             s.scrobble.show = true
