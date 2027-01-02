@@ -9,7 +9,7 @@
   <img src="https://img.shields.io/badge/Blood-0.0.27-8B0000?style=for-the-badge" alt="Blood 0.0.27" />
   <img src="https://img.shields.io/badge/Runtime-Blood%20Native%20Plasma-1A080C?style=for-the-badge" alt="Blood Native Plasma" />
   <img src="https://img.shields.io/badge/Architecture-ARM64--v8a-2B0A10?style=for-the-badge" alt="ARM64" />
-  <img src="https://img.shields.io/badge/Tests-63%2F63%20Passing-CC0A16?style=for-the-badge" alt="63/63 Tests Passing" />
+  <img src="https://img.shields.io/badge/Tests-64%2F64%20Passing-CC0A16?style=for-the-badge" alt="64/64 Tests Passing" />
 </p>
 
 <p align="center">
@@ -72,7 +72,7 @@ Migrating Bloodify from an Expo / React Native wrapper to a standalone **Blood N
 - **Instant Search:** Real-time debounced search suggestions, song & playlist search, animated result filters (All / Songs / Playlists), recent searches, and direct YouTube URL handling (`bloodify://` & `youtify://` deep links).
 - **Library & Playlists:** Liked songs, user playlists (create, rename, reorder, delete, privacy toggle), liked albums/playlists, listening history, track availability checks, and Spotify playlist preview & batch import.
 - **Real-Time Listening Rooms & Friends:** Create or join shared listening rooms synced over native Server-Sent Events (`BloodifySse`), live member presence, queue voting/reordering, host heartbeat sync, friend requests, and instant room invites.
-- **Account & Settings:** OTP-verified authentication flow, profile editing, taste onboarding, swipe gesture preferences, update checker, and persistent local storage.
+- **Account & Settings:** OTP-verified authentication flow, profile editing, taste onboarding, swipe gesture preferences, searchable settings, update checker, and persistent local storage.
 
 ---
 
@@ -138,7 +138,7 @@ bloodify/
 # 1. Type-check & ownership verification
 blood check
 
-# 2. Run the full Blood test suite (63 unit + UI + audio + room tests)
+# 2. Run the full Blood test suite (64 unit + UI + audio + room tests)
 blood test app
 
 # 3. Compile native ARM64 libraries, pure-Java host, and sign the 1.05 MB APK

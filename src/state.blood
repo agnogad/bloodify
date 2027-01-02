@@ -416,6 +416,7 @@ pub struct SettingsState {
     feedback: bool = false
     show_profile: bool = false
     show_settings: bool = false
+    query: str = ""
     show_taste: bool = false
     taste_step: u64 = 0
     taste_selected: Vec<str> = []

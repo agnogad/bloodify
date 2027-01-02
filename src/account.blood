@@ -313,22 +313,63 @@ priv fn profile_row(key: str, ic: str, title_text: str, sub: str, move msg: Msg,
     }
 }
 
+priv fn settings_match(s: State, text: str) -> bool {
+    let q = s.settings.query.trim().ascii_lower_str()
+    if q.len() == 0 { return true }
+    text.ascii_lower_str().contains(q)
+}
+
+priv fn settings_any_match(s: State) -> bool {
+    if s.settings.query.trim().len() == 0 { return true }
+    let terms = [
+        "Account profile sign in sync library",
+        "General swipe queue",
+        "App update version",
+        "Downloads offline downloaded storage wifi",
+        "Playback speed equalizer audio fx",
+        "Sleep timer pause",
+        "Listening history recent songs",
+        "Listening stats plays time",
+        "Scrobbling ListenBrainz",
+        "SponsorBlock categories segments",
+        "Personalize music taste artists topics",
+        "Friends share music",
+        "High quality audio stream data saver",
+        "Send Feedback report bug suggest feature",
+        "About Bloodify version updates"
+    ]
+    for term in terms { if settings_match(s, term.clone()) { return true } }
+    false
+}
+
 pub fn settings_screen(s: State, mut v: native.View<Msg>) {
     let bottom = v.env.bottom
     v.col("settings_root", native.Style { flex: 1.0, background: BLACK }) { v =>
     v.scroll("settings_scroll", native.Style { flex: 1.0, background: BLACK, padding_bottom: bottom + 40.0 }) { v =>
         v.col("set_body", native.Style { padding_x: 16.0, padding_top: 12.0, gap: 4.0 }) { v =>
-            settings_row(s, "account", "person", "Account", if s.user is .Some(u) { "Your profile · ${u.name}" } else { "Sign in to sync your library" }, .OpenProfile, mut v)
-            v.row("general", native.Style { dir: .Row, align: .Center, gap: 14.0, padding_x: 4.0, padding_y: 12.0, press_opacity: 0.6 }) { v =>
-                v.on_press(.OpenSwipeSheet)
-                icon(mut v, "i", "sort", 24.0, WHITE)
-                v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
-                    v.text("t", "General", native.Style { font_size: 15.0, weight: .Semibold, color: WHITE })
-                    v.text("s", "Swipe to add to queue · ${s.settings.swipe_direction}", native.Style { font_size: 12.5, color: MUTED })
+            v.row("set_search", native.Style { dir: .Row, align: .Center, gap: 8.0, height: 44.0, padding_left: 12.0, padding_right: 6.0, radius: 10.0, background: FIELD_BG, border_width: 1.0, border_color: SEP, margin_bottom: 8.0 }) { v =>
+                icon(mut v, "i", "search", 18.0, MUTED)
+                v.field("q", s.settings.query.clone(), native.Field { placeholder: "Search settings", placeholder_color: MUTED, keyboard: .Search, return_key: .Search, capitalize: .None, autocorrect: false, tint: GREEN }, native.Style { flex: 1.0, height: 40.0, font_size: 14.0, color: WHITE }) { move t => .SettingsQuery(move t) }
+                if s.settings.query.len() > 0 {
+                    v.col("clear", native.Style { width: 32.0, height: 32.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+                        v.on_press(.SettingsQuery(""))
+                        icon(mut v, "i", "close", 17.0, MUTED)
+                    }
                 }
-                v.text("v", s.settings.swipe_direction.clone(), native.Style { font_size: 13.5, weight: .Semibold, color: GREEN })
             }
-            if s.settings.update_available {
+            settings_row(s, "account", "person", "Account", if s.user is .Some(u) { "Your profile · ${u.name}" } else { "Sign in to sync your library" }, .OpenProfile, mut v)
+            if settings_match(s, "General swipe to add to queue") {
+                v.row("general", native.Style { dir: .Row, align: .Center, gap: 14.0, padding_x: 4.0, padding_y: 12.0, press_opacity: 0.6 }) { v =>
+                    v.on_press(.OpenSwipeSheet)
+                    icon(mut v, "i", "sort", 24.0, WHITE)
+                    v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                        v.text("t", "General", native.Style { font_size: 15.0, weight: .Semibold, color: WHITE })
+                        v.text("s", "Swipe to add to queue · ${s.settings.swipe_direction}", native.Style { font_size: 12.5, color: MUTED })
+                    }
+                    v.text("v", s.settings.swipe_direction.clone(), native.Style { font_size: 13.5, weight: .Semibold, color: GREEN })
+                }
+            }
+            if s.settings.update_available && settings_match(s, "App update version") {
                 v.row("update", native.Style { dir: .Row, align: .Center, gap: 14.0, padding_x: 4.0, padding_y: 12.0, press_opacity: 0.6 }) { v =>
                     v.on_press(.OpenUpdateSheet)
                     icon(mut v, "i", "download", 24.0, GREEN)
@@ -340,14 +381,16 @@ pub fn settings_screen(s: State, mut v: native.View<Msg>) {
                 }
             }
             settings_row(s, "downloads", "download", "Downloads & offline", "${s.downloaded_count()} downloaded · ${s.download_storage_text()}", .OpenDownloads, mut v)
-            v.row("audio_fx", native.Style { dir: .Row, align: .Center, gap: 14.0, padding_x: 4.0, padding_y: 12.0, press_opacity: 0.6 }) { v =>
-                v.on_press(.OpenAudioFx)
-                icon(mut v, "i", "equalizer", 24.0, WHITE)
-                v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
-                    v.text("t", "Playback speed & equalizer", native.Style { font_size: 15.0, weight: .Semibold, color: WHITE })
-                    v.text("s", "${speed_label(s.player.speed)} · ${s.player.eq_preset.clone()} EQ", native.Style { font_size: 12.5, color: MUTED })
+            if settings_match(s, "Playback speed equalizer") {
+                v.row("audio_fx", native.Style { dir: .Row, align: .Center, gap: 14.0, padding_x: 4.0, padding_y: 12.0, press_opacity: 0.6 }) { v =>
+                    v.on_press(.OpenAudioFx)
+                    icon(mut v, "i", "equalizer", 24.0, WHITE)
+                    v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                        v.text("t", "Playback speed & equalizer", native.Style { font_size: 15.0, weight: .Semibold, color: WHITE })
+                        v.text("s", "${speed_label(s.player.speed)} · ${s.player.eq_preset.clone()} EQ", native.Style { font_size: 12.5, color: MUTED })
+                    }
+                    v.text("v", speed_label(s.player.speed), native.Style { font_size: 13.5, weight: .Semibold, color: GREEN })
                 }
-                v.text("v", speed_label(s.player.speed), native.Style { font_size: 13.5, weight: .Semibold, color: GREEN })
             }
             settings_row(s, "sleep", "moon", "Sleep timer", if s.player.sleep_mode == "timer" { "Pausing in ~${(s.player.sleep_remaining + 59) / 60} min" } else if s.player.sleep_mode == "song" { "Pauses after the current track" } else { "Pause playback automatically" }, .OpenSleepTimer, mut v)
             settings_row(s, "history", "history", "Listening history", "${plural(s.search.recent_tracks.len(), "recent song", "recent songs")}", .OpenHistory, mut v)
@@ -358,13 +401,22 @@ pub fn settings_screen(s: State, mut v: native.View<Msg>) {
             settings_row(s, "friends", "people", "Friends", "Find friends and share music", .OpenFriends, mut v)
             settings_row(s, "quality", "devices", "High quality audio", if s.settings.high_quality { "Best available stream on Wi-Fi and cellular" } else { "Data saver mode" }, .ToggleQuality, mut v)
             settings_row(s, "feedback", "edit", "Send Feedback", "Report a bug or suggest a feature", .OpenFeedback, mut v)
-            v.row("about", native.Style { dir: .Row, align: .Center, gap: 14.0, padding_x: 4.0, padding_y: 14.0, press_opacity: 0.6 }) { v =>
-                v.on_press(.CheckUpdates)
-                icon(mut v, "i", "info", 24.0, WHITE)
-                v.col("m", native.Style { flex: 1.0, gap: 3.0 }) { v =>
-                    v.text("t", "About", native.Style { font_size: 15.0, weight: .Semibold, color: WHITE })
-                    let sub = if s.settings.update_checking { "Checking for updates…" } else { "Bloodify 1.0.0 · Native Blood port of Youtify" }
-                    v.text("s", sub, native.Style { font_size: 12.5, color: MUTED })
+            if settings_match(s, "About Bloodify version") {
+                v.row("about", native.Style { dir: .Row, align: .Center, gap: 14.0, padding_x: 4.0, padding_y: 14.0, press_opacity: 0.6 }) { v =>
+                    v.on_press(.CheckUpdates)
+                    icon(mut v, "i", "info", 24.0, WHITE)
+                    v.col("m", native.Style { flex: 1.0, gap: 3.0 }) { v =>
+                        v.text("t", "About", native.Style { font_size: 15.0, weight: .Semibold, color: WHITE })
+                        let sub = if s.settings.update_checking { "Checking for updates…" } else { "Bloodify 1.0.0 · Native Blood port of Youtify" }
+                        v.text("s", sub, native.Style { font_size: 12.5, color: MUTED })
+                    }
+                }
+            }
+            if !settings_any_match(s) {
+                v.col("set_empty", native.Style { padding: 28.0, align: .Center, gap: 8.0 }) { v =>
+                    icon(mut v, "i", "search", 38.0, SEP)
+                    v.text("t", "No settings found", native.Style { font_size: 15.0, weight: .Bold, color: WHITE })
+                    v.text("s", "Try a different search term.", native.Style { font_size: 12.5, color: MUTED })
                 }
             }
         }
@@ -374,6 +426,7 @@ pub fn settings_screen(s: State, mut v: native.View<Msg>) {
 }
 
 priv fn settings_row(s: State, key: str, ic: str, title_text: str, sub: str, move msg: Msg, mut v: native.View<Msg>) {
+    if !settings_match(s, "${title_text} ${sub}") { return }
     v.row(key, native.Style { dir: .Row, align: .Center, gap: 14.0, padding_x: 4.0, padding_y: 12.0, press_opacity: 0.6 }) { v =>
         v.on_press(msg.clone())
         icon(mut v, "i", ic.clone(), 24.0, WHITE)

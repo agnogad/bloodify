@@ -193,6 +193,7 @@ pub enum Msg {
     CloseProfileThenSettings
     OpenSettings
     CloseSettings
+    SettingsQuery(str)
     OpenSwipeSheet
     CloseSwipeSheet
     CheckUpdates
@@ -905,8 +906,9 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         .CloseProfileThenTaste => { s.settings.profile_more_sheet = false; s.settings.show_profile = false; s.settings.show_taste = true; s.settings.taste_step = 0; s.settings.taste_selected = [] }
         .CloseProfileThenFriends => { s.settings.profile_more_sheet = false; s.settings.show_profile = false; s.friends.show = true; s.friends.error = ""; friends_fetch(mut s) }
         .CloseProfileThenSettings => { s.settings.profile_more_sheet = false; s.settings.show_profile = false; s.settings.show_settings = true }
-        .OpenSettings => { s.settings.show_settings = true }
+        .OpenSettings => { s.settings.show_settings = true; s.settings.query = "" }
         .CloseSettings => { s.settings.show_settings = false; s.settings.swipe_sheet = false }
+        .SettingsQuery(q) => { s.settings.query = move q }
         .OpenSwipeSheet => { s.settings.swipe_sheet = true }
         .CloseSwipeSheet => { s.settings.swipe_sheet = false }
         .CheckUpdates => { check_for_updates(mut s, true) }

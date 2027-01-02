@@ -1829,3 +1829,37 @@ test "replay mix builds from most played tracks" {
     assert t.app.state.player.index == 1
     assert t.app.state.player.current().unwrap_or(Video {}).id == "rp3"
 }
+
+test "settings search filters rows and clears" {
+    let s = initial_state()
+    s.settings.show_settings = true
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    let st = "root_layer/nav/settings/settings_root/settings_scroll/set_body"
+    assert t.has("${st}/set_search/q")
+    assert t.has("${st}/account")
+    assert t.has("${st}/general")
+    assert t.has("${st}/sponsorblock")
+    assert t.has("${st}/about")
+    t.type_text("${st}/set_search/q", "SPONSOR")
+    assert t.app.state.settings.query == "SPONSOR"
+    assert t.has("${st}/sponsorblock")
+    assert !t.has("${st}/account")
+    assert !t.has("${st}/general")
+    assert !t.has("${st}/about")
+    assert !t.has("${st}/set_empty")
+    t.tap("${st}/set_search/clear")
+    assert t.app.state.settings.query == ""
+    assert t.has("${st}/account")
+    assert t.has("${st}/general")
+    t.type_text("${st}/set_search/q", "offline")
+    assert t.has("${st}/downloads")
+    assert !t.has("${st}/general")
+    t.type_text("${st}/set_search/q", "zzzz")
+    assert !t.has("${st}/account")
+    assert t.has("${st}/set_empty")
+    assert t.text("${st}/set_empty/t") == "No settings found"
+    t.tap("${st}/set_search/clear")
+    assert t.has("${st}/account")
+    assert t.has("${st}/about")
+    assert !t.has("${st}/set_empty")
+}
