@@ -1,0 +1,184 @@
+name: Android Release APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version / tag (for example v1.1.0)"
+        required: true
+        default: "v1.1.0"
+        type: string
+      release_name:
+        description: "Release title (optional, defaults to Bloodify <tag>)"
+        required: false
+        default: ""
+        type: string
+      draft:
+        description: "Create the release as a draft instead of publishing it"
+        required: false
+        default: false
+        type: boolean
+      prerelease:
+        description: "Mark the release as a pre-release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    name: Build APK and publish release
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate version and compute metadata
+        id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          VERSION="${INPUT_VERSION#v}"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid version '$INPUT_VERSION'. Use a value like v1.1.0 or 1.1.0." >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android platform, build tools and NDK
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.1.12297006" >> "$GITHUB_ENV"
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;27.1.12297006"
+
+      - name: Install Blood compiler 0.0.27
+        run: |
+          set -euo pipefail
+          if ! command -v clang >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y clang
+          fi
+          curl -fsSL https://blood-lang.org/install.sh -o /tmp/blood-install.sh
+          sh /tmp/blood-install.sh --version 0.0.27
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Type-check app
+        run: blood check
+
+      - name: Run app tests
+        run: blood test app
+
+      - name: Configure release signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mkdir -p .build
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > .build/bloodify-release.keystore
+            echo "KEYSTORE_PATH=$PWD/.build/bloodify-release.keystore" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PASSWORD=${KEYSTORE_PASSWORD:-bloodify}" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=${KEY_ALIAS:-bloodify}" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=${KEY_PASSWORD:-${KEYSTORE_PASSWORD:-bloodify}}" >> "$GITHUB_ENV"
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not configured; using a temporary generated signing key."
+            rm -f .build/bloodify-release.keystore
+          fi
+
+      - name: Build signed ARM64 APK
+        id: build
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.tag }}
+        run: bash plasma/build-android.sh
+
+      - name: Upload APK build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bloodify-${{ steps.meta.outputs.tag }}-arm64-v8a
+          path: ${{ steps.build.outputs.apk_path }}
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          APK: ${{ steps.build.outputs.apk_path }}
+          RELEASE_NAME: ${{ inputs.release_name }}
+          DRAFT: ${{ inputs.draft }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          TITLE="${RELEASE_NAME:-Bloodify $TAG}"
+          SIZE="$(du -h "$APK" | cut -f1 | tr -d ' ')"
+          SHA256="$(sha256sum "$APK" | cut -d' ' -f1)"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          cat > release-notes.md <<EOF
+          Automated Android build of **Bloodify $TAG** from commit \`$SHORT_SHA\`.
+
+          ### Highlights
+          - **Home speed dial:** pin songs and playlists to a persistent Home grid and jump back in with one tap.
+          - **Wrapped:** listening Wrapped with top artists, top tracks, personality stats and shareable cards.
+          - **Song radio:** start a deduplicated radio queue from any playing song.
+          - **Lyrics extras:** synced lyric sharing, active-line animation and a ±10s timing offset control.
+          - **Queue tools:** shuffle upcoming, sort by title or artist, remove duplicates and clear upcoming tracks.
+          - **Motion polish:** spring animations across tabs, cards, sheets and full-screen pages.
+
+          ### Build
+          - Signed ARM64-v8a APK: \`$(basename "$APK")\` ($SIZE)
+          - SHA-256: \`$SHA256\`
+          - Compiler: Blood 0.0.27 · Blood Native Plasma
+          - Checks: \`blood check\` and \`blood test app\` passed
+
+          > This release uses the repository's release signing key. If you installed an older build signed with a different key, uninstall it before installing this APK.
+          EOF
+
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "Release $TAG already exists; replacing its APK asset and notes."
+            gh release upload "$TAG" "$APK" -R "$GITHUB_REPOSITORY" --clobber
+            EDIT_FLAGS=(--title "$TITLE" --notes-file release-notes.md)
+            if [ "$DRAFT" = "true" ]; then EDIT_FLAGS+=(--draft=true); else EDIT_FLAGS+=(--draft=false); fi
+            if [ "$PRERELEASE" = "true" ]; then EDIT_FLAGS+=(--prerelease=true); else EDIT_FLAGS+=(--prerelease=false); fi
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" "${EDIT_FLAGS[@]}"
+          else
+            CREATE_FLAGS=(--target "$GITHUB_SHA" --title "$TITLE" --notes-file release-notes.md --generate-notes)
+            if [ "$DRAFT" = "true" ]; then
+              CREATE_FLAGS+=(--draft)
+            else
+              if [ "$PRERELEASE" = "true" ]; then CREATE_FLAGS+=(--prerelease); else CREATE_FLAGS+=(--latest); fi
+            fi
+            gh release create "$TAG" "$APK" -R "$GITHUB_REPOSITORY" "${CREATE_FLAGS[@]}"
+          fi
+          echo "Published release $TAG: $(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json url --jq .url)"

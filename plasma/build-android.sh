@@ -69,14 +69,27 @@ PY
 "$TOOLS/zipalign" -f -p 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"
 
 echo "[7/7] Signing & verifying Bloodify Plasma APK..."
-KEY="$OUT/bloodify-release.keystore"
+KEY="${KEYSTORE_PATH:-$OUT/bloodify-release.keystore}"
+KEY_PASS="${KEYSTORE_PASSWORD:-bloodify}"
+KEY_ALIAS="${KEY_ALIAS:-bloodify}"
+KEY_KEY_PASS="${KEY_PASSWORD:-$KEY_PASS}"
 if [ ! -f "$KEY" ]; then
-  keytool -genkeypair -keystore "$KEY" -alias bloodify -storepass bloodify -keypass bloodify \
+  mkdir -p "$(dirname "$KEY")"
+  keytool -genkeypair -keystore "$KEY" -alias "$KEY_ALIAS" -storepass "$KEY_PASS" -keypass "$KEY_KEY_PASS" \
     -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Bloodify, O=Bloodify" >/dev/null 2>&1
 fi
-OUT_APK="$ROOT/Bloodify-v1.0.0-arm64-v8a.apk"
-"$TOOLS/apksigner" sign --v4-signing-enabled false --ks "$KEY" --ks-pass pass:bloodify --out "$OUT_APK" "$OUT/aligned.apk"
+VERSION="${APP_VERSION:-v1.0.0}"
+case "$VERSION" in
+  v*) ;;
+  *) VERSION="v$VERSION" ;;
+esac
+OUT_APK="$ROOT/Bloodify-${VERSION}-arm64-v8a.apk"
+"$TOOLS/apksigner" sign --v4-signing-enabled false --ks "$KEY" --ks-key-alias "$KEY_ALIAS" \
+  --ks-pass "pass:$KEY_PASS" --key-pass "pass:$KEY_KEY_PASS" --out "$OUT_APK" "$OUT/aligned.apk"
 "$TOOLS/apksigner" verify --print-certs "$OUT_APK"
 
 ls -lh "$OUT_APK"
 echo "SUCCESS: $OUT_APK"
+if [ -n "${GITHUB_OUTPUT:-}" ]; then
+  echo "apk_path=$OUT_APK" >> "$GITHUB_OUTPUT"
+fi
