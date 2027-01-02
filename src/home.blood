@@ -231,6 +231,79 @@ pub fn quick_picks_section(s: State, mut v: native.View<Msg>) {
     }
 }
 
+pub fn replay_mix_tracks(s: State) -> Vec<Video> {
+    let out: Vec<Video> = []
+    let seen: Vec<str> = []
+    let order = sorted_stat_indices(s.stats.items.clone())
+    for idx in order {
+        if out.len() >= 25 { break }
+        let video = s.stats.items[idx].video.clone()
+        if video.id.len() == 0 { continue }
+        let dup = false
+        for id in seen { if id == video.id { dup = true } }
+        if dup { continue }
+        seen.push(video.id.clone())
+        out.push(video)
+    }
+    out
+}
+
+pub fn replay_mix_section(s: State, mut v: native.View<Msg>) {
+    let tracks = replay_mix_tracks(s)
+    if tracks.len() == 0 { return }
+    let play_sc = v.spring("rm_play_sc", 1.0, native.SNAPPY)
+    v.row("replay_mix_head", native.Style { dir: .Row, align: .Center, gap: 8.0, padding_left: 18.0, padding_right: 14.0, padding_top: 12.0, padding_bottom: 8.0 }) { v =>
+        v.col("meta", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+            v.text("t", "Replay Mix", native.Style { font_size: 19.0, weight: .Heavy, color: WHITE })
+            v.text("s", "Your most played · ${tracks.len()} songs", native.Style { font_size: 11.5, color: MUTED })
+        }
+        v.row("play_all", native.Style { dir: .Row, align: .Center, gap: 5.0, padding_left: 11.0, padding_right: 13.0, height: 34.0, radius: 17.0, background: GREEN.fade(0.18), border_width: 1.0, border_color: GREEN.fade(0.45), scale: play_sc, press_opacity: 0.75, press_scale: 0.94 }) { v =>
+            v.on_press(.PlayReplayTrack(0))
+            icon(mut v, "p", "play", 16.0, GREEN)
+            v.text("l", "Play", native.Style { font_size: 12.0, weight: .Bold, color: GREEN })
+        }
+    }
+    v.col("replay_mix", native.Style { padding_left: 16.0, padding_right: 16.0, padding_bottom: 6.0, gap: 8.0 }) { v =>
+        let shown = if tracks.len() < 6 { tracks.len() } else { 6u64 }
+        let i = 0u64
+        while i < shown {
+            v.row("rmr${i / 2}", native.Style { dir: .Row, gap: 8.0 }) { v =>
+                replay_mix_cell(s, tracks, i, mut v)
+                if i + 1 < shown {
+                    replay_mix_cell(s, tracks, i + 1, mut v)
+                } else {
+                    v.space("rme", native.Style { flex: 1.0 })
+                }
+            }
+            i += 2
+        }
+    }
+}
+
+priv fn replay_mix_cell(s: State, tracks: Vec<Video>, i: u64, mut v: native.View<Msg>) {
+    let video = tracks[i].clone()
+    let y = v.spring_from("rm_in_y_$i", 12.0, 0.0, native.SMOOTH)
+    let o = v.spring_from("rm_in_o_$i", 0.5, 1.0, native.SMOOTH)
+    let sc = v.spring("rm_press_$i", 1.0, native.SNAPPY)
+    let is_cur = s.is_playing_video(video.id.clone())
+    v.row("rm_$i", native.Style { flex: 1.0, height: 58.0, dir: .Row, align: .Center, gap: 8.0, padding_right: 8.0, radius: 7.0, background: CARD_BG, border_width: 1.0, border_color: if is_cur { GREEN.fade(0.55) } else { SEP.fade(0.75) }, overflow: .Hidden, move_y: y, opacity: o, scale: sc, press_opacity: 0.8, press_scale: 0.97 }) { v =>
+        v.on_press(.PlayReplayTrack(i))
+        v.col("art_box", native.Style { width: 50.0, height: 50.0, background: SURFACE }) { v =>
+            artwork(mut v, "art", video.art(), 50.0, 4.0)
+            if is_cur {
+                v.col("eq_bg", native.Style { position: .Absolute, left: 0.0, right: 0.0, top: 0.0, bottom: 0.0, background: native.BLACK.fade(0.45), align: .Center, justify: .Center }) { v =>
+                    playing_bars(mut v, "bars", s.player.playing, 16.0, GREEN)
+                }
+            }
+        }
+        v.col("meta", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+            v.lines("t", video.title.clone(), 1, native.Style { font_size: 12.5, weight: if is_cur { .Heavy } else { .Bold }, color: if is_cur { GREEN } else { WHITE } })
+            v.lines("a", video.artist.clone(), 1, native.Style { font_size: 10.5, color: MUTED })
+        }
+        icon(mut v, "play_ic", "play", 17.0, MUTED)
+    }
+}
+
 priv fn quick_pick_cell(s: State, picks: Vec<Video>, seed: u64, i: u64, mut v: native.View<Msg>) {
     let video = picks[i].clone()
     let y = v.spring_from("qp_in_y_${seed}_$i", 12.0, 0.0, native.SMOOTH)
@@ -268,6 +341,7 @@ pub fn home_screen(s: State, mut v: native.View<Msg>) {
             quick_grid(s, mut v)
             pins_grid(s, mut v)
             quick_picks_section(s, mut v)
+            replay_mix_section(s, mut v)
             shelf(s, "mixes", "Your top mixes", top_mix_albums(), .SeeAll("Your top mixes"), mut v)
             shelf(s, "albums", "Albums & playlists", s.albums.clone(), .SeeAll("Albums & playlists"), mut v)
             section_heading(mut v, "recent", "Recently played", "See all", .SeeAll("Recently played"))

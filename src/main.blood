@@ -35,6 +35,7 @@ pub enum Msg {
     StartRadio(Video)
     RefreshQuickPicks
     PlayQuickPick(u64)
+    PlayReplayTrack(u64)
     // Sheets
     CloseSheet
     DismissSheet
@@ -399,6 +400,10 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         .PlayQuickPick(i) => {
             let picks = quick_picks_for(s, s.quick_pick_seed)
             if i < picks.len() { s.play_list(picks, i, "Quick picks", mut cmds) }
+        }
+        .PlayReplayTrack(i) => {
+            let tracks = replay_mix_tracks(s)
+            if i < tracks.len() { s.play_list(tracks, i, "Replay Mix", mut cmds) }
         }
         .CloseSheet => { close_sheet(mut s) }
         .DismissSheet => { s.coll.open = false }

@@ -1798,3 +1798,34 @@ test "return youtube dislike ignores stale replies when switching tracks" {
     assert t.app.state.dislike_rating_for("JGwWNGJdvx8") is .None
     assert t.text("${sheet}/ryd/card/stats/likes/n") == "56.9M"
 }
+
+test "replay mix builds from most played tracks" {
+    let s = initial_state()
+    let v1 = Video { id: "rp1", title: "Most Played", artist: "Artist A", duration: "3:00" }
+    let v2 = Video { id: "rp2", title: "Second Song", artist: "Artist B", duration: "3:00" }
+    let v3 = Video { id: "rp3", title: "Third Song", artist: "Artist C", duration: "3:00" }
+    s.stats.items = [
+        PlayStat { video: v2.clone(), plays: 2, ms: 400000, last_at: 2 },
+        PlayStat { video: v1.clone(), plays: 7, ms: 100000, last_at: 1 },
+        PlayStat { video: v3.clone(), plays: 4, ms: 50000, last_at: 3 }
+    ]
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    let base = "root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner"
+    let mix = "${base}/replay_mix"
+    assert t.has(mix)
+    assert t.text("${base}/replay_mix_head/meta/t") == "Replay Mix"
+    assert t.text("${base}/replay_mix_head/meta/s") == "Your most played · 3 songs"
+    assert t.text("${mix}/rmr0/rm_0/meta/t") == "Most Played"
+    assert t.text("${mix}/rmr0/rm_1/meta/t") == "Third Song"
+    assert t.text("${mix}/rmr1/rm_2/meta/t") == "Second Song"
+    t.tap("${base}/replay_mix_head/play_all")
+    assert t.app.state.player.queue_title == "Replay Mix"
+    assert t.app.state.player.queue.len() == 3
+    assert t.app.state.player.index == 0
+    assert t.app.state.player.queue[0].id == "rp1"
+    assert t.app.state.player.queue[1].id == "rp3"
+    assert t.app.state.player.queue[2].id == "rp2"
+    t.tap("${mix}/rmr0/rm_1")
+    assert t.app.state.player.index == 1
+    assert t.app.state.player.current().unwrap_or(Video {}).id == "rp3"
+}
