@@ -2170,3 +2170,210 @@ pub fn sponsor_screen(s: State, mut v: native.View<Msg>) {
         toast_overlay(s, bottom + 16.0, mut v)
     }
 }
+
+// ==================== Return YouTube Dislike ====================
+
+pub const RYD_API: str = "https://returnyoutubedislikeapi.com/votes?videoId="
+
+pub fn compact_count(n: u64) -> str {
+    if n >= 1000000000 {
+        let tenths = (n + 50000000) / 100000000
+        let whole = tenths / 10
+        let frac = tenths % 10
+        if frac == 0 { "${whole}B" } else { "${whole}.${frac}B" }
+    } else if n >= 1000000 {
+        let tenths = (n + 50000) / 100000
+        let whole = tenths / 10
+        let frac = tenths % 10
+        if frac == 0 { "${whole}M" } else { "${whole}.${frac}M" }
+    } else if n >= 1000 {
+        let tenths = (n + 50) / 100
+        let whole = tenths / 10
+        let frac = tenths % 10
+        if frac == 0 { "${whole}K" } else { "${whole}.${frac}K" }
+    } else {
+        "$n"
+    }
+}
+
+pub fn dislike_percent(r: DislikeRating) -> u64 {
+    let total = r.likes + r.dislikes
+    if total == 0 { return 0 }
+    (r.likes * 100 + total / 2) / total
+}
+
+pub fn dislike_rating_label(r: DislikeRating) -> str {
+    let raw = r.rating
+    if raw <= 0.0 {
+        let total = r.likes + r.dislikes
+        if total == 0 { return "0.0" }
+        raw = 5.0 * r.likes.to_f32() / total.to_f32()
+    }
+    let capped = if raw > 5.0 { 5.0 } else if raw < 0.0 { 0.0 } else { raw }
+    let tenths = (capped * 10.0 + 0.5).to_u64()
+    "${tenths / 10}.${tenths % 10}"
+}
+
+pub fn State.dislike_rating_for(s: State, video_id: str) -> Option<DislikeRating> {
+    for r in s.dislike.cache {
+        if r.video_id == video_id { return Option<DislikeRating>.Some(r.clone()) }
+    }
+    Option<DislikeRating>.None
+}
+
+pub fn dislike_api_url(video_id: str) -> str {
+    "${RYD_API}${percent_encode(video_id)}"
+}
+
+pub fn save_dislike_cache(s: State, mut cmds: native.Cmds<Msg>) {
+    cmds.save("youtify_dislike_v1", std.json.encode(s.dislike.cache))
+}
+
+pub fn request_dislike(mut s: State, video_id: str) {
+    if video_id.len() == 0 { return }
+    s.dislike.seq += 1
+    s.dislike.video_id = video_id.clone()
+    s.dislike.req_id = video_id.clone()
+    s.dislike.req_ref = "${video_id}#${s.dislike.seq}"
+    s.dislike.loading = true
+    s.dislike.error = ""
+    s.dislike.error_id = ""
+    let url = dislike_api_url(video_id)
+    s.queue_req("ryd", url, "GET", "", false, s.dislike.req_ref.clone())
+}
+
+pub fn ensure_dislike(mut s: State, video_id: str) {
+    if video_id.len() == 0 { return }
+    if s.dislike.video_id == video_id && s.dislike.loading { return }
+    if s.dislike_rating_for(video_id.clone()) is .Some(_) {
+        s.dislike.video_id = video_id.clone()
+        s.dislike.req_id = ""
+        s.dislike.req_ref = ""
+        s.dislike.loading = false
+        s.dislike.error = ""
+        s.dislike.error_id = ""
+        return
+    }
+    request_dislike(mut s, video_id)
+}
+
+pub fn retry_dislike(mut s: State, video_id: str) {
+    if video_id.len() == 0 { return }
+    request_dislike(mut s, video_id)
+}
+
+pub fn refresh_dislike(mut s: State, video_id: str) {
+    if video_id.len() == 0 { return }
+    request_dislike(mut s, video_id)
+}
+
+pub fn apply_dislike_reply(mut s: State, req_ref: str, ok: bool, status: u32, body: str, mut cmds: native.Cmds<Msg>) {
+    if req_ref != s.dislike.req_ref { return }
+    let vid = s.dislike.req_id.clone()
+    if vid.len() == 0 || s.dislike.video_id != vid { return }
+    s.dislike.loading = false
+    s.dislike.req_id = ""
+    s.dislike.req_ref = ""
+    let has_old = s.dislike_rating_for(vid.clone()) is .Some(_)
+    if !ok || status >= 400 {
+        if has_old {
+            s.notify("Could not refresh ratings")
+        } else {
+            s.dislike.error = if status == 404 { "No rating data for this video." } else { "Could not load ratings." }
+            s.dislike.error_id = vid.clone()
+        }
+        return
+    }
+    let raw = std.json.decode<DislikeReply>(body) catch { _ => DislikeReply {} }
+    if raw.deleted || (raw.likes == 0 && raw.dislikes == 0 && raw.rating <= 0.0) {
+        if has_old {
+            s.notify("Could not refresh ratings")
+        } else {
+            s.dislike.error = "No rating data for this video."
+            s.dislike.error_id = vid.clone()
+        }
+        return
+    }
+    let rating = DislikeRating { video_id: vid.clone(), likes: raw.likes, dislikes: raw.dislikes, rating: raw.rating, views: raw.view_count }
+    let out: Vec<DislikeRating> = [rating.clone()]
+    for r in s.dislike.cache {
+        if r.video_id != vid && out.len() < 80 { out.push(r.clone()) }
+    }
+    s.dislike.cache = move out
+    s.dislike.error = ""
+    s.dislike.error_id = ""
+    save_dislike_cache(s, mut cmds)
+}
+
+pub fn dislike_strip(s: State, video: Video, mut v: native.View<Msg>) {
+    let id = video.id.clone()
+    if id.len() == 0 { return }
+    let rating = s.dislike_rating_for(id.clone())
+    let has_error = s.dislike.error_id == id && s.dislike.error.len() > 0
+    let loading = s.dislike.loading && s.dislike.video_id == id
+    if rating is .None && !loading && !has_error { return }
+    v.col("ryd", native.Style { padding_left: 20.0, padding_right: 20.0, padding_top: 12.0, padding_bottom: 2.0 }) { v =>
+        if rating is .Some(r) {
+            let pct = dislike_percent(r)
+            let refreshing = s.dislike.loading && s.dislike.video_id == id
+            v.col("card", native.Style { gap: 7.0, padding: 11.0, radius: 10.0, background: SURFACE, border_width: 1.0, border_color: SEP }) { v =>
+                v.row("stats", native.Style { dir: .Row, align: .Center, gap: 12.0 }) { v =>
+                    v.row("likes", native.Style { dir: .Row, align: .Center, gap: 5.0 }) { v =>
+                        icon(mut v, "i", "thumb_up", 16.0, GREEN)
+                        v.text("n", compact_count(r.likes), native.Style { font_size: 12.5, weight: .Bold, color: WHITE })
+                    }
+                    v.row("dislikes", native.Style { dir: .Row, align: .Center, gap: 5.0 }) { v =>
+                        icon(mut v, "i", "thumb_down", 16.0, MUTED)
+                        v.text("n", compact_count(r.dislikes), native.Style { font_size: 12.5, weight: .Bold, color: WHITE })
+                    }
+                    v.space("spacer", native.Style { flex: 1.0 })
+                    v.col("refresh", native.Style { width: 28.0, height: 26.0, align: .Center, justify: .Center, press_opacity: 0.6, press_scale: 0.86 }) { v =>
+                        v.on_press(.RefreshDislike(video.clone()))
+                        if refreshing {
+                            v.spinner("sp", MUTED)
+                        } else {
+                            icon(mut v, "i", "refresh", 16.0, MUTED)
+                        }
+                    }
+                }
+                v.col("bar", native.Style { height: 4.0, radius: 2.0, background: BLOOD_CLOT, overflow: .Hidden }) { v =>
+                    if pct > 0 {
+                        v.space("fill", native.Style { width_pct: pct.to_f32(), height: 4.0, radius: 2.0, background: GREEN, gradient_to: BLOOD_BRIGHT, gradient_angle: 90.0 })
+                    }
+                }
+                v.text("label", "${pct}% likes · ${dislike_rating_label(r)} / 5 rating", native.Style { font_size: 10.5, color: MUTED })
+            }
+        } else if loading {
+            v.row("loading", native.Style { dir: .Row, align: .Center, gap: 8.0, padding_x: 12.0, padding_y: 11.0, radius: 10.0, background: SURFACE, border_width: 1.0, border_color: SEP }) { v =>
+                v.spinner("sp", MUTED)
+                v.text("t", "Loading likes and dislikes…", native.Style { font_size: 11.5, color: MUTED })
+            }
+        } else {
+            v.row("error", native.Style { dir: .Row, align: .Center, gap: 10.0, padding: 12.0, radius: 10.0, background: SURFACE, border_width: 1.0, border_color: SEP }) { v =>
+                icon(mut v, "i", "info", 16.0, ORANGE)
+                v.text("m", s.dislike.error.clone(), native.Style { flex: 1.0, font_size: 12.0, color: ORANGE, line_height: 17.0 })
+                v.col("retry", native.Style { padding_x: 12.0, padding_y: 7.0, radius: 15.0, background: FIELD_BG, press_opacity: 0.7 }) { v =>
+                    v.on_press(.RetryDislike(video.clone()))
+                    v.text("l", "Retry", native.Style { font_size: 12.0, weight: .Bold, color: GREEN })
+                }
+            }
+        }
+    }
+}
+
+pub fn dislike_inline(s: State, video: Video, mut v: native.View<Msg>) {
+    if s.dislike_rating_for(video.id.clone()) is .Some(r) {
+        let pct = dislike_percent(r)
+        v.row("ryd_row", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_top: 5.0 }) { v =>
+            v.row("likes", native.Style { dir: .Row, align: .Center, gap: 4.0 }) { v =>
+                icon(mut v, "i", "thumb_up", 13.0, GREEN)
+                v.text("n", compact_count(r.likes), native.Style { font_size: 11.0, weight: .Bold, color: WHITE })
+            }
+            v.row("dislikes", native.Style { dir: .Row, align: .Center, gap: 4.0 }) { v =>
+                icon(mut v, "i", "thumb_down", 13.0, MUTED)
+                v.text("n", compact_count(r.dislikes), native.Style { font_size: 11.0, weight: .Bold, color: MUTED })
+            }
+            v.text("pct", "${pct}% likes", native.Style { font_size: 11.0, color: MUTED })
+        }
+    }
+}

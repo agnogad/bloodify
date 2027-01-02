@@ -109,6 +109,7 @@ priv fn song_sheet(s: State, video: Video, mut v: native.View<Msg>) {
             }
         }
         v.space("div", native.Style { height: 1.0, background: gray(0.1) })
+        dislike_strip(s, video.clone(), mut v)
         if !s.sheet_from_player {
             sheet_action("play", "play", "Play", .PlaySingle(video.clone()), mut v)
         }

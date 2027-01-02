@@ -1668,6 +1668,16 @@ pub fn handle_storage(mut s: State, key: str, ok: bool, body: str, mut cmds: nat
             s.sponsor.error = ""
             ensure_sponsor_segments(mut s)
         }
+    } else if key == "dislike" {
+        s.loaded_dislike = true
+        if ok && body.len() > 0 {
+            let list = std.json.decode<Vec<DislikeRating>>(body) catch { _ => [] }
+            s.dislike.cache = move list
+        }
+        let cur = s.player.current()
+        if cur is .Some(video) {
+            ensure_dislike(mut s, video.id.clone())
+        }
     }
     let _ = cmds
 }
@@ -1695,6 +1705,10 @@ pub fn handle_reply(mut s: State, id: u64, ok: bool, status: u32, body: str, mut
     }
     if kind == "sponsor" {
         apply_sponsor_reply(mut s, rref.clone(), ok, status, body, mut cmds)
+        return
+    }
+    if kind == "ryd" {
+        apply_dislike_reply(mut s, rref.clone(), ok, status, body, mut cmds)
         return
     }
     if kind == "scrobble" {

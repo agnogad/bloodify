@@ -203,6 +203,37 @@ pub struct SponsorUi {
 }
 
 @derive(Eq, std.Json)
+pub struct DislikeRating {
+    video_id: str = ""
+    likes: u64 = 0
+    dislikes: u64 = 0
+    rating: f32 = 0.0
+    views: u64 = 0
+}
+
+@derive(Eq, std.Json)
+pub struct DislikeReply {
+    id: str = ""
+    likes: u64 = 0
+    dislikes: u64 = 0
+    rating: f32 = 0.0
+    deleted: bool = false
+    @std.Json(rename_all: "camelCase") view_count: u64 = 0
+}
+
+@derive(Eq, std.Json)
+pub struct DislikeUi {
+    cache: Vec<DislikeRating> = []
+    video_id: str = ""
+    req_id: str = ""
+    req_ref: str = ""
+    seq: u64 = 0
+    loading: bool = false
+    error: str = ""
+    error_id: str = ""
+}
+
+@derive(Eq, std.Json)
 pub struct LyricsReply {
     @std.Json(rename_all: "camelCase") synced_lyrics: Option<str> = .None
     plain_lyrics: Option<str> = .None
@@ -441,6 +472,7 @@ pub struct State {
     loaded_stats: bool = false
     loaded_scrobble: bool = false
     loaded_sponsor: bool = false
+    loaded_dislike: bool = false
     loaded_lyrics: bool = false
     loaded_pins: bool = false
     loaded_lyrics_font: bool = false
@@ -468,6 +500,7 @@ pub struct State {
     stats: StatsState = StatsState {}
     scrobble: ScrobbleUi = ScrobbleUi {}
     sponsor: SponsorUi = SponsorUi {}
+    dislike: DislikeUi = DislikeUi {}
     history_open: bool = false
     incoming_invite: Option<IncomingRoomInvite> = .None
     // Artwork color cache & availability
@@ -685,6 +718,7 @@ pub fn State.play_list(mut s: State, videos: Vec<Video>, start: u64, title: str,
         s.save_player(mut cmds)
         return
     }
+    ensure_dislike(mut s, first.id.clone())
     ensure_sponsor_segments(mut s)
     s.touch_recent(first.clone())
     push_recent_track(mut s, first.clone(), mut cmds)
@@ -921,6 +955,7 @@ pub fn State.start_current(mut s: State, mut cmds: native.Cmds<Msg>) {
             s.save_player(mut cmds)
             return
         }
+        ensure_dislike(mut s, video.id.clone())
         ensure_sponsor_segments(mut s)
         s.touch_recent(video.clone())
         push_recent_track(mut s, video.clone(), mut cmds)

@@ -288,6 +288,9 @@ pub enum Msg {
     ToggleSponsor(bool)
     ToggleSponsorCategory(str)
     SponsorRetry
+    // Return YouTube Dislike
+    RetryDislike(Video)
+    RefreshDislike(Video)
     // Player extras
     SleepTick
     AnimTick
@@ -373,8 +376,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             close_sheet(mut s)
             if s.coll.album is .Some(album) { toggle_liked_album(mut s, album, mut cmds) }
         }
-        .OpenSongSheet(video) => { s.sheet = "song"; s.sheet_video = .Some(video); s.sheet_from_player = false }
-        .OpenPlayerMore(video) => { s.sheet = "song"; s.sheet_video = .Some(video); s.sheet_from_player = true }
+        .OpenSongSheet(video) => { s.sheet = "song"; s.sheet_video = .Some(video.clone()); s.sheet_from_player = false; ensure_dislike(mut s, video.id.clone()) }
+        .OpenPlayerMore(video) => { s.sheet = "song"; s.sheet_video = .Some(video.clone()); s.sheet_from_player = true; ensure_dislike(mut s, video.id.clone()) }
         .StartSongRoom(video) => {
             close_sheet(mut s)
             s.player.show = false
@@ -1040,6 +1043,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         .ToggleSponsor(on) => { toggle_sponsor(mut s, on, mut cmds) }
         .ToggleSponsorCategory(cat) => { toggle_sponsor_category(mut s, cat, mut cmds) }
         .SponsorRetry => { retry_sponsor_segments(mut s) }
+        .RetryDislike(video) => { retry_dislike(mut s, video.id.clone()) }
+        .RefreshDislike(video) => { refresh_dislike(mut s, video.id.clone()) }
         .SleepTick => { sleep_tick(mut s, mut cmds) }
         .AnimTick => { s.anim_tick = s.anim_tick + 1 }
         .SetSleepTimer(m) => { set_sleep_timer(mut s, m, mut cmds) }
@@ -1095,6 +1100,7 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
     if s.booted && !s.loaded_lyrics_font { v.call("load_lyrics_font", "storage", "get", "[\"youtify_lyrics_font_v1\"]") { move r => .StorageLoaded("lyrics_font", r.ok, r.body.clone()) } }
     if s.booted && !s.loaded_scrobble { v.call("load_scrobble", "storage", "get", "[\"youtify_scrobble_v1\"]") { move r => .StorageLoaded("scrobble", r.ok, r.body.clone()) } }
     if s.booted && !s.loaded_sponsor { v.call("load_sponsor", "storage", "get", "[\"youtify_sponsorblock_v1\"]") { move r => .StorageLoaded("sponsor", r.ok, r.body.clone()) } }
+    if s.booted && !s.loaded_dislike { v.call("load_dislike", "storage", "get", "[\"youtify_dislike_v1\"]") { move r => .StorageLoaded("dislike", r.ok, r.body.clone()) } }
 
     // Pending HTTP requests.
     for req in s.reqs {

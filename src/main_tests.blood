@@ -223,6 +223,8 @@ test "owner room flow: create with playlist, invite, settings, edit, add, clear,
     assert t.called("http", "fetch").contains("/rooms")
     let room_one = "{\"room\":{\"code\":\"A7K9M2X\",\"title\":\"Road Trip\",\"ownerId\":\"u1\",\"ownerName\":\"Alex Rivera\",\"queue\":[{\"id\":\"v1\",\"title\":\"Song One\",\"artist\":\"Artist One\",\"duration\":\"3:00\"},{\"id\":\"v2\",\"title\":\"Song Two\",\"artist\":\"Artist Two\",\"duration\":\"3:00\"}],\"currentIndex\":0,\"isPlaying\":false,\"isShared\":false,\"positionMs\":0,\"maxMembers\":4,\"members\":[{\"id\":\"u1\",\"name\":\"Alex Rivera\",\"isOwner\":true}]},\"memberId\":\"u1\",\"ok\":true}"
     t.reply("http", 200, room_one)
+    // Room sync starts the first track, which also loads its YouTube Dislike rating
+    t.reply("http", 200, "{\"id\":\"v1\",\"likes\":1200000,\"dislikes\":100000,\"rating\":4.6}")
     assert t.app.state.room.show
     assert t.app.state.room.room is .Some(_)
     assert t.text("root_layer/nav/room/room_root/room_head/room_title") == "Alex Rivera's Room"
@@ -375,8 +377,12 @@ test "player smart shuffle, manual queue insert/clear, devices and artwork color
     assert t.called("artwork", "dominant").contains("v1")
     t.reply("artwork", 200, "{\"hex\":4599608}")
     assert t.app.state.has_artwork_color(v1.art())
+    // Clear the rating fetch triggered by starting v1
+    t.reply("http", 200, "{\"id\":\"v1\",\"likes\":1000,\"dislikes\":10,\"rating\":4.8}")
     // Add a track to manual queue (inserted right after index 0, before v2)
     t.tap("root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner/trend_v3/more")
+    // Opening the song sheet fetches v3's rating
+    t.reply("http", 200, "{\"id\":\"v3\",\"likes\":800,\"dislikes\":20,\"rating\":4.7}")
     t.tap("root_layer/nav/sheet/song_sheet/queue")
     assert t.app.state.player.manual_count == 1
     assert t.app.state.player.queue[1].id == "v3"
@@ -1117,6 +1123,8 @@ test "song radio builds a queue from related tracks" {
     assert t.app.state.player.queue.len() == 1
     assert t.app.state.player.queue_title == "Song radio · Despacito"
     assert t.called("http", "fetch").contains("/youtube/related/kJQP7kiw5Fk")
+    // The open song sheet also requested this video's rating before the radio request
+    t.reply("http", 200, "{\"id\":\"kJQP7kiw5Fk\",\"likes\":56933351,\"dislikes\":6307475,\"rating\":4.6}")
     t.reply("http", 200, "{\"items\":[{\"id\":\"kJQP7kiw5Fk\",\"title\":\"Despacito\",\"artist\":\"Luis Fonsi, Daddy Yankee\",\"duration\":\"4:42\"},{\"id\":\"rad1\",\"title\":\"Radio One\",\"artist\":\"Artist R\",\"duration\":\"3:10\"},{\"id\":\"rad2\",\"title\":\"Radio Two\",\"artist\":\"Artist S\",\"duration\":\"2:55\"}]}")
     assert t.app.state.player.queue.len() == 3
     assert t.app.state.player.queue[0].id == "kJQP7kiw5Fk"
@@ -1640,4 +1648,153 @@ test "sponsorblock refreshes segments when the track changes" {
     assert t.app.state.sponsor.segments.len() == 0
     assert t.app.state.sponsor.skipped_keys.len() == 0
     assert t.called("http", "fetch").contains("sponsor.ajay.app/api/skipSegments?videoID=track2")
+}
+
+test "return youtube dislike loads in song sheet, caches and persists" {
+    let t = native.Test.open<State, Msg>(initial_state(), draw, on)
+    let sheet = "root_layer/nav/sheet/song_sheet"
+    t.tap("root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner/trend_kJQP7kiw5Fk/more")
+    assert t.has(sheet)
+    assert t.app.state.dislike.loading
+    assert t.text("${sheet}/ryd/loading/t") == "Loading likes and dislikes…"
+    let fetch = t.called("http", "fetch")
+    assert fetch.contains("returnyoutubedislikeapi.com/votes?videoId=kJQP7kiw5Fk")
+    t.reply("http", 200, "{\"id\":\"kJQP7kiw5Fk\",\"likes\":56933351,\"dislikes\":6307475,\"rating\":4.601050435362751,\"viewCount\":9230603578,\"deleted\":false}")
+    assert !t.app.state.dislike.loading
+    assert t.app.state.dislike.error == ""
+    assert t.app.state.dislike.cache.len() == 1
+    let r = t.app.state.dislike_rating_for("kJQP7kiw5Fk").unwrap_or(DislikeRating {})
+    assert r.likes == 56933351
+    assert r.dislikes == 6307475
+    assert r.views == 9230603578
+    assert r.rating > 4.5
+    assert t.text("${sheet}/ryd/card/stats/likes/n") == "56.9M"
+    assert t.text("${sheet}/ryd/card/stats/dislikes/n") == "6.3M"
+    assert t.text("${sheet}/ryd/card/label") == "90% likes · 4.6 / 5 rating"
+    assert t.called("storage", "set").contains("youtify_dislike_v1")
+    // Reopening the sheet uses the cached rating without another request
+    t.tap("${sheet}/head/x")
+    assert !t.has(sheet)
+    t.tap("root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner/trend_kJQP7kiw5Fk/more")
+    assert t.app.state.reqs.len() == 0
+    assert !t.app.state.dislike.loading
+    assert t.text("${sheet}/ryd/card/stats/likes/n") == "56.9M"
+}
+
+test "return youtube dislike shows inline in player and refreshes" {
+    let s = initial_state()
+    let v = Video { id: "ry1", title: "Rated Song", artist: "Artist", duration: "3:00" }
+    s.player.queue = [v.clone()]
+    s.player.index = 0
+    s.player.duration = 180.0
+    s.dislike.cache = [DislikeRating { video_id: "ry1", likes: 1200000, dislikes: 300000, rating: 4.5, views: 5000000 }]
+    s.dislike.video_id = "ry1"
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.tap("root_layer/nav/main/tabs/home/page/mini_wrap/mini_card/mini_row/tap")
+    let pl = "root_layer/nav/main/player/player_root"
+    assert t.has(pl)
+    assert t.called("http", "fetch") == ""
+    assert t.text("${pl}/info/ryd_row/likes/n") == "1.2M"
+    assert t.text("${pl}/info/ryd_row/dislikes/n") == "300K"
+    assert t.text("${pl}/info/ryd_row/pct") == "80% likes"
+    // Open the song sheet options and refresh the cached rating
+    t.tap("${pl}/drag_head/p_top/more")
+    let sheet = "root_layer/nav/sheet/song_sheet"
+    assert t.has("${sheet}/ryd/card")
+    t.tap("${sheet}/ryd/card/stats/refresh")
+    assert t.app.state.dislike.loading
+    assert t.called("http", "fetch").contains("returnyoutubedislikeapi.com/votes?videoId=ry1")
+    t.reply("http", 200, "{\"id\":\"ry1\",\"likes\":1500000,\"dislikes\":300000,\"rating\":4.7}")
+    assert !t.app.state.dislike.loading
+    assert t.app.state.dislike_rating_for("ry1").unwrap_or(DislikeRating {}).likes == 1500000
+    assert t.text("${sheet}/ryd/card/stats/likes/n") == "1.5M"
+    assert t.text("${sheet}/ryd/card/label") == "83% likes · 4.7 / 5 rating"
+    assert t.text("${pl}/info/ryd_row/pct") == "83% likes"
+}
+
+test "return youtube dislike shows errors and retries" {
+    let t = native.Test.open<State, Msg>(initial_state(), draw, on)
+    let sheet = "root_layer/nav/sheet/song_sheet"
+    t.tap("root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner/trend_JGwWNGJdvx8/more")
+    assert t.app.state.dislike.loading
+    t.reply("http", 500, "boom")
+    assert !t.app.state.dislike.loading
+    assert t.app.state.dislike.error == "Could not load ratings."
+    assert t.app.state.dislike.cache.len() == 0
+    assert t.text("${sheet}/ryd/error/m") == "Could not load ratings."
+    t.tap("${sheet}/ryd/error/retry")
+    assert t.app.state.dislike.loading
+    assert t.app.state.dislike.error == ""
+    assert t.called("http", "fetch").contains("videoId=JGwWNGJdvx8")
+    t.reply("http", 404, "Not Found")
+    assert t.app.state.dislike.error == "No rating data for this video."
+    assert t.text("${sheet}/ryd/error/m") == "No rating data for this video."
+    t.tap("${sheet}/ryd/error/retry")
+    t.reply("http", 200, "{\"id\":\"JGwWNGJdvx8\",\"likes\":2500000,\"dislikes\":40000,\"rating\":4.85}")
+    assert !t.app.state.dislike.loading
+    assert t.app.state.dislike.error == ""
+    assert t.text("${sheet}/ryd/card/label") == "98% likes · 4.9 / 5 rating"
+    assert !t.has("${sheet}/ryd/error")
+}
+
+test "return youtube dislike restores cache and fetches for the restored track" {
+    let s = initial_state()
+    s.booted = true
+    s.loaded_auth = true
+    s.loaded_player = true
+    s.loaded_favs = true
+    s.loaded_liked = true
+    s.loaded_pls = true
+    s.loaded_settings = true
+    s.loaded_recent = true
+    s.loaded_recent_tracks = true
+    s.loaded_downloads = true
+    s.loaded_stats = true
+    s.loaded_lyrics = true
+    s.loaded_pins = true
+    s.loaded_lyrics_font = true
+    s.loaded_scrobble = true
+    s.loaded_sponsor = true
+    let v = Video { id: "ry_restored", title: "Restored Rated Song", artist: "Artist", duration: "3:00" }
+    s.player.queue = [v.clone()]
+    s.player.index = 0
+    s.player.duration = 180.0
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    assert t.called("storage", "get").contains("youtify_dislike_v1")
+    t.reply("storage", 200, "[{\"video_id\":\"old_rated\",\"likes\":100,\"dislikes\":5,\"rating\":4.9,\"views\":1000}]")
+    assert t.app.state.loaded_dislike
+    assert t.app.state.dislike.cache.len() == 1
+    assert t.app.state.dislike.loading
+    let fetch = t.called("http", "fetch")
+    assert fetch.contains("returnyoutubedislikeapi.com/votes?videoId=ry_restored")
+    t.reply("http", 200, "{\"id\":\"ry_restored\",\"likes\":1000000,\"dislikes\":200000,\"rating\":4.4}")
+    assert t.app.state.dislike.cache.len() == 2
+    assert t.app.state.dislike_rating_for("old_rated").unwrap_or(DislikeRating {}).likes == 100
+    assert t.app.state.dislike_rating_for("ry_restored").unwrap_or(DislikeRating {}).likes == 1000000
+    assert t.called("storage", "set").contains("youtify_dislike_v1")
+    t.tap("root_layer/nav/main/tabs/home/page/mini_wrap/mini_card/mini_row/tap")
+    let pl = "root_layer/nav/main/player/player_root"
+    assert t.text("${pl}/info/ryd_row/likes/n") == "1M"
+    assert t.text("${pl}/info/ryd_row/dislikes/n") == "200K"
+    assert t.text("${pl}/info/ryd_row/pct") == "83% likes"
+}
+
+test "return youtube dislike ignores stale replies when switching tracks" {
+    let t = native.Test.open<State, Msg>(initial_state(), draw, on)
+    let sheet = "root_layer/nav/sheet/song_sheet"
+    t.tap("root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner/trend_JGwWNGJdvx8/more")
+    t.tap("${sheet}/head/x")
+    t.tap("root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner/trend_kJQP7kiw5Fk/more")
+    assert t.app.state.dislike.video_id == "kJQP7kiw5Fk"
+    assert t.app.state.dislike.loading
+    // The first queued request belongs to the earlier track and must be ignored
+    t.reply("http", 200, "{\"id\":\"JGwWNGJdvx8\",\"likes\":2500000,\"dislikes\":40000,\"rating\":4.85}")
+    assert t.app.state.dislike.loading
+    assert t.app.state.dislike.cache.len() == 0
+    t.reply("http", 200, "{\"id\":\"kJQP7kiw5Fk\",\"likes\":56933351,\"dislikes\":6307475,\"rating\":4.6}")
+    assert !t.app.state.dislike.loading
+    assert t.app.state.dislike.cache.len() == 1
+    assert t.app.state.dislike_rating_for("kJQP7kiw5Fk").unwrap_or(DislikeRating {}).likes == 56933351
+    assert t.app.state.dislike_rating_for("JGwWNGJdvx8") is .None
+    assert t.text("${sheet}/ryd/card/stats/likes/n") == "56.9M"
 }

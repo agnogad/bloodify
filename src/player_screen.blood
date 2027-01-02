@@ -164,6 +164,7 @@ pub fn player_screen(s: State, mut v: native.View<Msg>) {
                     icon(mut v, "i", if liked { "heart" } else { "heart_o" }, 28.0, if liked { GREEN } else { WHITE })
                 }
             }
+            dislike_inline(s, video.clone(), mut v)
             if p.error.len() > 0 {
                 v.row("err", native.Style { dir: .Row, align: .Center, gap: 8.0, margin_top: 8.0, padding_x: 10.0, padding_y: 7.0, radius: 8.0, background: SURFACE }) { v =>
                     icon(mut v, "i", "info", 16.0, ORANGE)
