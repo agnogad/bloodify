@@ -28,6 +28,11 @@ pub enum Msg {
     OpenSongSheet(Video)
     OpenPlayerMore(Video)
     StartSongRoom(Video)
+    TogglePinVideo(Video)
+    TogglePinAlbum(MusicAlbum)
+    OpenPin(u64)
+    ClearPins
+    StartRadio(Video)
     // Sheets
     CloseSheet
     DismissSheet
@@ -252,6 +257,9 @@ pub enum Msg {
     // Stats
     OpenStats
     CloseStats
+    OpenWrapped
+    CloseWrapped
+    ShareWrapped
     AskClearStats
     SaveQueueAsPlaylist
     // Player extras
@@ -265,6 +273,7 @@ pub enum Msg {
     SetEqPreset(str)
     OpenLyrics
     ReloadLyrics
+    ShareLyrics
     LyricsReply(bool, u32, str)
     PlayNext(Video)
 }
@@ -282,13 +291,13 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             }
         }
         .Tab(i) => {
-            if s.tab == i {
-                s.coll.open = false
-                s.search.show_all_playlists = false
-            } else {
-                s.coll.open = false
-                s.search.show_all_playlists = false
+            if s.tab != i {
+                s.tab_prev = s.tab
+                s.tab_motion += 1
+                cmds.animate()
             }
+            s.coll.open = false
+            s.search.show_all_playlists = false
             s.tab = i
             if i == 2 && s.liked_albums.len() > 0 { check_playlist_availability(mut s) }
         }
@@ -343,6 +352,11 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             s.room.tracks = [video]
             s.room.sheet = true
         }
+        .TogglePinVideo(video) => { close_sheet(mut s); toggle_pin_video(mut s, video, mut cmds) }
+        .TogglePinAlbum(album) => { close_sheet(mut s); toggle_pin_album(mut s, album, mut cmds) }
+        .OpenPin(i) => { open_pin(mut s, i, mut cmds) }
+        .ClearPins => { clear_pins(mut s, mut cmds) }
+        .StartRadio(video) => { start_song_radio(mut s, video, mut cmds) }
         .CloseSheet => { close_sheet(mut s) }
         .DismissSheet => { s.coll.open = false }
         // Sheets
@@ -509,7 +523,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         // Library
         .LibraryQuery(t) => { s.library_query = move t }
         .LibraryClear => { s.library_query = "" }
-        .LibraryGrid => { s.library_grid = !s.library_grid; cmds.animate(); cmds.haptic(.Select) }
+        .LibraryGrid => { s.library_grid = !s.library_grid; s.library_motion += 1; cmds.animate(); cmds.haptic(.Select) }
         // Collection
         .CloseColl => { s.coll.open = false }
         .RetryColl => { retry_collection(mut s) }
@@ -931,8 +945,11 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         .DownloadEvent(body) => { apply_download_event(mut s, body, mut cmds) }
         .OpenHistory => { s.history_open = true; s.downloads.show = false; s.settings.show_settings = false; s.stats.show = false }
         .CloseHistory => { s.history_open = false }
-        .OpenStats => { s.stats.show = true; s.downloads.show = false; s.history_open = false; s.settings.show_settings = false }
-        .CloseStats => { s.stats.show = false }
+        .OpenStats => { s.stats.show = true; s.stats.wrapped_open = false; s.downloads.show = false; s.history_open = false; s.settings.show_settings = false }
+        .CloseStats => { s.stats.show = false; s.stats.wrapped_open = false }
+        .OpenWrapped => { s.stats.wrapped_open = true }
+        .CloseWrapped => { s.stats.wrapped_open = false }
+        .ShareWrapped => { cmds.share(wrapped_share_text(s)); s.notify("Wrapped shared"); cmds.haptic(.Light) }
         .AskClearStats => { s.open_confirm("Clear listening stats?", "This resets your play counts and total listening time on this device.", "Clear stats", "clear_stats", "") }
         .SaveQueueAsPlaylist => { save_queue_as_playlist(mut s, mut cmds) }
         .SleepTick => { sleep_tick(mut s, mut cmds) }
@@ -945,6 +962,13 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         .SetEqPreset(p) => { set_eq_preset(mut s, p, mut cmds) }
         .OpenLyrics => { request_lyrics(mut s, mut cmds) }
         .ReloadLyrics => { request_lyrics(mut s, mut cmds) }
+        .ShareLyrics => {
+            if s.has_lyrics() {
+                cmds.share(lyrics_share_text(s))
+                s.notify("Lyrics shared")
+                cmds.haptic(.Light)
+            }
+        }
         .LyricsReply(ok, status, body) => { apply_lyrics_reply(mut s, ok, status, body, mut cmds) }
         .PlayNext(video) => {
             s.add_next_in_queue(video.clone(), mut cmds)
@@ -975,6 +999,7 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
     if s.booted && !s.loaded_downloads { v.call("load_downloads", "storage", "get", "[\"youtify_downloads_v1\"]") { move r => .StorageLoaded("downloads", r.ok, r.body.clone()) } }
     if s.booted && !s.loaded_stats { v.call("load_stats", "storage", "get", "[\"youtify_stats_v1\"]") { move r => .StorageLoaded("stats", r.ok, r.body.clone()) } }
     if s.booted && !s.loaded_lyrics { v.call("load_lyrics", "storage", "get", "[\"youtify_lyrics_v1\"]") { move r => .StorageLoaded("lyrics", r.ok, r.body.clone()) } }
+    if s.booted && !s.loaded_pins { v.call("load_pins", "storage", "get", "[\"youtify_pins_v1\"]") { move r => .StorageLoaded("pins", r.ok, r.body.clone()) } }
 
     // Pending HTTP requests.
     for req in s.reqs {
@@ -1067,6 +1092,7 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
             if s.downloads.show { v.screen("downloads", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseDownloads); downloads_screen(s, mut v) } }
             if s.history_open { v.screen("history", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseHistory); history_screen(s, mut v) } }
             if s.stats.show { v.screen("stats", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseStats); stats_screen(s, mut v) } }
+            if s.stats.wrapped_open { v.screen("wrapped", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseWrapped); wrapped_screen(s, mut v) } }
             if s.settings.show_settings { v.screen("settings", native.Screen { title: "Settings", tint: BLOOD_BRIGHT, title_color: WHITE, bar: BLACK, background: BLACK }) { v => v.on_back(.CloseSettings); settings_screen(s, mut v) } }
             if s.settings.show_profile { v.screen("profile", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseProfile); profile_screen(s, mut v) } }
             if s.settings.show_taste { v.screen("taste", native.Screen { title: if s.settings.taste_step == 0 { "Choose artists" } else { "Choose podcasts" }, tint: BLOOD_BRIGHT, title_color: WHITE, bar: BLACK, background: BLACK }) { v => v.on_back(.TasteBack); taste_screen(s, mut v) } }
@@ -1101,7 +1127,12 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
 
 priv fn tab_page(s: State, tab: u64, mut v: native.View<Msg>) {
     let bottom = v.env.bottom
-    v.col("page", native.Style { flex: 1.0, background: BLACK, padding_bottom: bottom }) { v =>
+    let dir = if s.tab >= s.tab_prev { 1.0 } else { -1.0 }
+    let enter_from = if s.tab_motion == 0 { 0.0 } else { dir * 18.0 }
+    let enter_op_from = if s.tab_motion == 0 { 1.0 } else { 0.84 }
+    let page_x = v.spring_from("tab_x_${s.tab_motion}", enter_from, 0.0, native.SNAPPY)
+    let page_op = v.spring_from("tab_o_${s.tab_motion}", enter_op_from, 1.0, native.SMOOTH)
+    v.col("page", native.Style { flex: 1.0, background: BLACK, padding_bottom: bottom, move_x: page_x, opacity: page_op }) { v =>
         v.stack("stack") { v =>
             v.screen("base", native.Screen { header: false, background: BLACK }) { v =>
                 if tab == 0 { home_screen(s, mut v) }

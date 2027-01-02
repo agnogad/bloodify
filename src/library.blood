@@ -16,7 +16,12 @@ pub fn library_screen(s: State, mut v: native.View<Msg>) {
     let av_url = ""
     let av_name = ""
     if s.user is .Some(u) { av_url = u.avatar(); av_name = u.name.clone() }
-    v.col("lib_page", native.Style { flex: 1.0, background: BLACK, padding_top: top }) { v =>
+    let page_y = v.spring_from("lib_in_y", 14.0, 0.0, native.SMOOTH)
+    let page_op = v.spring_from("lib_in_o", 0.88, 1.0, native.SMOOTH)
+    let toggle_sc = v.spring("lib_toggle_sc", 1.0, native.BOUNCY)
+    let grid_x = v.spring_from("lib_grid_x_${s.library_motion}", 16.0, 0.0, native.SNAPPY)
+    let grid_o = v.spring_from("lib_grid_o_${s.library_motion}", 0.72, 1.0, native.SMOOTH)
+    v.col("lib_page", native.Style { flex: 1.0, background: BLACK, padding_top: top, move_y: page_y, opacity: page_op }) { v =>
         v.row("lib_head", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_left: 16.0, padding_right: 8.0, padding_top: 10.0, padding_bottom: 10.0, height: 56.0 }) { v =>
             v.col("avatar", native.Style { press_opacity: 0.6 }) { v =>
                 v.on_press(.OpenProfile)
@@ -28,7 +33,7 @@ pub fn library_screen(s: State, mut v: native.View<Msg>) {
                 v.on_press(.OpenCreateSheet)
                 icon(mut v, "i", "plus", 25.0, WHITE)
             }
-            v.col("grid", native.Style { width: 38.0, height: 38.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+            v.col("grid", native.Style { width: 38.0, height: 38.0, align: .Center, justify: .Center, scale: toggle_sc, press_opacity: 0.6, press_scale: 0.86 }) { v =>
                 v.on_press(.LibraryGrid)
                 icon(mut v, "i", if s.library_grid { "list" } else { "grid" }, 21.0, WHITE)
             }
@@ -44,7 +49,7 @@ pub fn library_screen(s: State, mut v: native.View<Msg>) {
             }
         }
         v.row("lib_extras", native.Style { dir: .Row, align: .Center, gap: 8.0, padding_left: 16.0, padding_right: 16.0, padding_bottom: 6.0 }) { v =>
-            v.row("lib_dl", native.Style { dir: .Row, align: .Center, gap: 7.0, height: 36.0, radius: 18.0, background: SURFACE, border_width: 1.0, border_color: SEP, padding_left: 12.0, padding_right: 12.0, press_opacity: 0.75 }) { v =>
+            v.row("lib_dl", native.Style { dir: .Row, align: .Center, gap: 7.0, height: 36.0, radius: 18.0, background: SURFACE, border_width: 1.0, border_color: SEP, padding_left: 12.0, padding_right: 12.0, press_opacity: 0.75, press_scale: 0.94 }) { v =>
                 v.on_press(.OpenDownloads)
                 icon(mut v, "i", "download", 17.0, GREEN)
                 v.text("l", "Downloads", native.Style { font_size: 12.5, weight: .Bold, color: WHITE })
@@ -52,12 +57,12 @@ pub fn library_screen(s: State, mut v: native.View<Msg>) {
                     v.text("c", "${s.downloaded_count()}", native.Style { font_size: 11.5, weight: .Bold, color: GREEN })
                 }
             }
-            v.row("lib_hist", native.Style { dir: .Row, align: .Center, gap: 7.0, height: 36.0, radius: 18.0, background: SURFACE, border_width: 1.0, border_color: SEP, padding_left: 12.0, padding_right: 12.0, press_opacity: 0.75 }) { v =>
+            v.row("lib_hist", native.Style { dir: .Row, align: .Center, gap: 7.0, height: 36.0, radius: 18.0, background: SURFACE, border_width: 1.0, border_color: SEP, padding_left: 12.0, padding_right: 12.0, press_opacity: 0.75, press_scale: 0.94 }) { v =>
                 v.on_press(.OpenHistory)
                 icon(mut v, "i", "history", 17.0, BLOOD_BRIGHT)
                 v.text("l", "History", native.Style { font_size: 12.5, weight: .Bold, color: WHITE })
             }
-            v.row("lib_stats", native.Style { dir: .Row, align: .Center, gap: 7.0, height: 36.0, radius: 18.0, background: SURFACE, border_width: 1.0, border_color: SEP, padding_left: 12.0, padding_right: 12.0, press_opacity: 0.75 }) { v =>
+            v.row("lib_stats", native.Style { dir: .Row, align: .Center, gap: 7.0, height: 36.0, radius: 18.0, background: SURFACE, border_width: 1.0, border_color: SEP, padding_left: 12.0, padding_right: 12.0, press_opacity: 0.75, press_scale: 0.94 }) { v =>
                 v.on_press(.OpenStats)
                 icon(mut v, "i", "stats", 17.0, BLOOD_BRIGHT)
                 v.text("l", "Stats", native.Style { font_size: 12.5, weight: .Bold, color: WHITE })
@@ -70,7 +75,7 @@ pub fn library_screen(s: State, mut v: native.View<Msg>) {
         }
         v.scroll("lib_scroll", native.Style { flex: 1.0, padding_bottom: 20.0 }) { v =>
             if s.library_grid {
-                v.col("lib_grid", native.Style { padding_left: 16.0, padding_right: 16.0, gap: 12.0 }) { v =>
+                v.col("lib_grid", native.Style { padding_left: 16.0, padding_right: 16.0, gap: 12.0, move_x: grid_x, opacity: grid_o }) { v =>
                     let i = 0u64
                     while i < total {
                         v.row("gr${i / 2}", native.Style { dir: .Row, gap: 12.0 }) { v =>
@@ -82,7 +87,7 @@ pub fn library_screen(s: State, mut v: native.View<Msg>) {
                     }
                 }
             } else {
-                v.col("lib_rows", native.Style { padding_left: 10.0, padding_right: 10.0, gap: 2.0 }) { v =>
+                v.col("lib_rows", native.Style { padding_left: 10.0, padding_right: 10.0, gap: 2.0, move_x: 0.0 - grid_x, opacity: grid_o }) { v =>
                     if show_liked {
                         library_row(mut v, "row_liked", "Liked Songs", "${s.favorites.len()} liked songs", "", true, false, "", "", false, .OpenLiked, .Noop)
                     }

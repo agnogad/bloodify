@@ -238,6 +238,99 @@ pub fn open_album(mut s: State, album: MusicAlbum) {
     s.queue_req("playlist", "${API_BASE}/youtube/playlist?id=${percent_encode(pid)}", "GET", "", false, pid)
 }
 
+// ---------- Home speed dial pins ----------
+
+pub fn State.save_pins(s: State, mut cmds: native.Cmds<Msg>) {
+    cmds.save("youtify_pins_v1", std.json.encode(s.pins))
+}
+
+pub fn State.is_pin_video(s: State, id: str) -> bool {
+    for p in s.pins { if p.kind == "video" && p.id == id { return true } }
+    false
+}
+
+pub fn State.is_pin_album(s: State, id: str) -> bool {
+    for p in s.pins { if p.kind == "album" && p.id == id { return true } }
+    false
+}
+
+pub fn toggle_pin_video(mut s: State, video: Video, mut cmds: native.Cmds<Msg>) {
+    let kept: Vec<Pin> = []
+    let had = false
+    for p in s.pins {
+        if p.kind == "video" && p.id == video.id { had = true } else { kept.push(p.clone()) }
+    }
+    if had {
+        s.pins = move kept
+        s.notify("Removed from Home speed dial")
+    } else {
+        let out: Vec<Pin> = [Pin { kind: "video", id: video.id.clone(), title: video.title.clone(), artist: video.artist.clone(), art: video.art() }]
+        for p in kept { out.push(p.clone()) }
+        s.pins = move out
+        s.notify("Pinned to Home speed dial")
+    }
+    s.save_pins(mut cmds)
+    cmds.haptic(.Select)
+}
+
+pub fn toggle_pin_album(mut s: State, album: MusicAlbum, mut cmds: native.Cmds<Msg>) {
+    let kept: Vec<Pin> = []
+    let had = false
+    for p in s.pins {
+        if p.kind == "album" && p.id == album.playlist_id { had = true } else { kept.push(p.clone()) }
+    }
+    if had {
+        s.pins = move kept
+        s.notify("Removed from Home speed dial")
+    } else {
+        let out: Vec<Pin> = [Pin { kind: "album", id: album.playlist_id.clone(), playlist_id: album.playlist_id.clone(), title: album.title.clone(), artist: album.artist.clone(), art: album.art() }]
+        for p in kept { out.push(p.clone()) }
+        s.pins = move out
+        s.notify("Pinned to Home speed dial")
+    }
+    s.save_pins(mut cmds)
+    cmds.haptic(.Select)
+}
+
+pub fn clear_pins(mut s: State, mut cmds: native.Cmds<Msg>) {
+    if s.pins.len() == 0 { return }
+    s.pins = []
+    s.save_pins(mut cmds)
+    s.notify("Speed dial cleared")
+    cmds.haptic(.Light)
+}
+
+pub fn State.video_from_pin(s: State, pin: Pin) -> Video {
+    if s.find_video(pin.id.clone()) is .Some(v) { return v }
+    let art: Option<str> = if pin.art.len() > 0 { Option<str>.Some(pin.art.clone()) } else { Option<str>.None }
+    Video { id: pin.id.clone(), title: pin.title.clone(), artist: pin.artist.clone(), artwork_url: art }
+}
+
+pub fn open_pin(mut s: State, index: u64, mut cmds: native.Cmds<Msg>) {
+    if index >= s.pins.len() { return }
+    let pin = s.pins[index].clone()
+    if pin.kind == "album" {
+        let cover: Option<str> = if pin.art.len() > 0 { Option<str>.Some(pin.art.clone()) } else { Option<str>.None }
+        open_album(mut s, MusicAlbum { playlist_id: pin.playlist_id.clone(), title: pin.title.clone(), artist: pin.artist.clone(), cover_video_id: "", cover_url: cover })
+    } else {
+        let video = s.video_from_pin(pin)
+        if video.id.len() == 0 { return }
+        s.play_single_and_related(video.clone(), "Speed dial", mut cmds)
+    }
+}
+
+// ---------- Song radio ----------
+
+pub fn start_song_radio(mut s: State, video: Video, mut cmds: native.Cmds<Msg>) {
+    if video.id.len() == 0 { return }
+    close_sheet(mut s)
+    let title = "Song radio · ${video.title}"
+    s.play_list([video.clone()], 0, title, mut cmds)
+    s.queue_req("radio", "${API_BASE}/youtube/related/${percent_encode(video.id)}", "GET", "", false, video.id.clone())
+    s.notify("Building a radio around \"${video.title}\"")
+    cmds.haptic(.Light)
+}
+
 pub fn retry_collection(mut s: State) {
     if s.coll.album is .Some(album) {
         let pid = album.playlist_id.clone()
@@ -1515,6 +1608,12 @@ pub fn handle_storage(mut s: State, key: str, ok: bool, body: str, mut cmds: nat
             let list = std.json.decode<Vec<LyricsCacheEntry>>(body) catch { _ => [] }
             s.lyrics_cache = move list
         }
+    } else if key == "pins" {
+        s.loaded_pins = true
+        if ok && body.len() > 0 {
+            let list = std.json.decode<Vec<Pin>>(body) catch { _ => [] }
+            if s.pins.is_empty() { s.pins = move list }
+        }
     }
     let _ = cmds
 }
@@ -1656,25 +1755,46 @@ pub fn handle_reply(mut s: State, id: u64, ok: bool, status: u32, body: str, mut
             s.search.all_next_token = resp.next_page_token.clone().unwrap_or("")
             s.search.all_has_more = resp.has_more || s.search.all_next_token.len() > 0
         }
-    } else if kind == "related_tail" || kind == "smart_shuffle" {
+    } else if kind == "related_tail" || kind == "smart_shuffle" || kind == "radio" {
         if ok {
             let resp = std.json.decode<RelatedResponse>(body) catch { _ => RelatedResponse {} }
             if resp.items.len() > 0 {
-                if s.player.current() is .Some(cur) && cur.id == rref {
-                    let keep_end = s.player.index + 1 + s.player.manual_count
-                    let out: Vec<Video> = []
-                    for i in 0..s.player.queue.len() {
-                        if i < keep_end { out.push(s.player.queue[i].clone()) }
+                if kind == "radio" {
+                    if s.player.current() is .Some(cur) && cur.id == rref {
+                        let out: Vec<Video> = [cur.clone()]
+                        for item in resp.items {
+                            if out.len() >= 40 { break }
+                            let dup = false
+                            for existing in out { if existing.id == item.id { dup = true } }
+                            if !dup { out.push(item.clone()) }
+                        }
+                        s.player.queue = move out
+                        s.player.original_queue = s.player.queue.clone()
+                        s.player.index = 0
+                        s.player.manual_count = 0
+                        s.save_player(mut cmds)
                     }
-                    for item in resp.items {
-                        let dup = false
-                        for existing in out { if existing.id == item.id { dup = true } }
-                        if !dup { out.push(item.clone()) }
+                } else {
+                    if s.player.current() is .Some(cur) && cur.id == rref {
+                        let keep_end = s.player.index + 1 + s.player.manual_count
+                        let out: Vec<Video> = []
+                        for i in 0..s.player.queue.len() {
+                            if i < keep_end { out.push(s.player.queue[i].clone()) }
+                        }
+                        for item in resp.items {
+                            let dup = false
+                            for existing in out { if existing.id == item.id { dup = true } }
+                            if !dup { out.push(item.clone()) }
+                        }
+                        s.player.queue = move out
+                        s.save_player(mut cmds)
                     }
-                    s.player.queue = move out
-                    s.save_player(mut cmds)
                 }
+            } else if kind == "radio" {
+                s.notify("Could not load radio recommendations")
             }
+        } else if kind == "radio" {
+            s.notify("Could not load radio recommendations")
         }
     } else if kind == "room_smart_shuffle" {
         if ok {

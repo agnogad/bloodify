@@ -303,7 +303,9 @@ pub fn downloads_screen(s: State, mut v: native.View<Msg>) {
     let bottom = v.env.bottom
     let done = s.downloaded_count()
     let active = s.download_active_count()
-    v.col("dl_root", native.Style { flex: 1.0, background: BLACK, padding_top: top }) { v =>
+    let page_y = v.spring_from("dl_in_y", 16.0, 0.0, native.SMOOTH)
+    let page_o = v.spring_from("dl_in_o", 0.86, 1.0, native.SMOOTH)
+    v.col("dl_root", native.Style { flex: 1.0, background: BLACK, padding_top: top, move_y: page_y, opacity: page_o }) { v =>
         v.row("dl_head", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_left: 8.0, padding_right: 14.0, height: 54.0 }) { v =>
             v.col("back", native.Style { width: 42.0, height: 42.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
                 v.on_press(.CloseDownloads)
@@ -938,42 +940,95 @@ pub fn sync_lyrics_scroll(mut s: State, mut cmds: native.Cmds<Msg>) {
     if active >= 0 && active != s.lyrics.active_line {
         s.lyrics.active_line = active
         let line = if active > 3 { active - 3 } else { 0 }
-        let y = line.to_f32() * 38.0
+        let y = line.to_f32() * 48.0
         cmds.scroll_to("root_layer/nav/sheet/lyrics_root/lyrics_scroll", y)
     }
+}
+
+pub fn State.has_lyrics(s: State) -> bool {
+    s.lyrics.lines.len() > 0 || s.lyrics.plain.len() > 0
+}
+
+pub fn lyrics_share_text(s: State) -> str {
+    let cur = s.player.current()
+    let title = if cur is .Some(v) { v.title.clone() } else { "Song" }
+    let artist = if cur is .Some(v) { v.artist.clone() } else { "" }
+    let out = "${title}${if artist.len() > 0 { " · ${artist}" } else { "" }}\n"
+    let count = 0u64
+    for line in s.lyrics.lines {
+        if count >= 8 { break }
+        out.push(line.text.clone())
+        out.push("\n")
+        count += 1
+    }
+    if count == 0 {
+        for line in s.lyrics.plain {
+            if count >= 8 { break }
+            out.push(line.clone())
+            out.push("\n")
+            count += 1
+        }
+    }
+    out.push("— via Bloodify")
+    out
 }
 
 pub fn lyrics_sheet(s: State, mut v: native.View<Msg>) {
     let cur = s.player.current()
     let video = cur.unwrap_or(Video {})
-    v.col("lyrics_root", native.Style { flex: 1.0, background: SHEET_BG }) { v =>
+    let now = v.time()
+    let breath = breath_wave(now)
+    let beat = pulse_wave(now)
+    let page_y = v.spring_from("lyrics_in_y", 22.0, 0.0, native.SMOOTH)
+    let page_op = v.spring_from("lyrics_in_o", 0.88, 1.0, native.SMOOTH)
+    let has = s.has_lyrics()
+    let head_bg = SHEET_BG.mix(native.rgb(0x2E0A10), breath * 0.45)
+    v.col("lyrics_root", native.Style { flex: 1.0, background: head_bg, move_y: page_y, opacity: page_op }) { v =>
+        // Living crimson aura that breathes behind the lyrics
+        v.col("lyrics_aura", native.Style { position: .Absolute, left: 0.0, right: 0.0, top: 0.0, bottom: 0.0, overflow: .Hidden }) { v =>
+            v.space("aura_a", native.Style { position: .Absolute, left: -70.0, top: 60.0, width: 240.0, height: 240.0, radius: 120.0, background: BLOOD_BRIGHT.fade(0.045 + breath * 0.05 + beat * 0.04), move_y: 0.0 - beat * 10.0 })
+            v.space("aura_b", native.Style { position: .Absolute, right: -80.0, bottom: 30.0, width: 220.0, height: 220.0, radius: 110.0, background: BLOOD_DEEP.fade(0.11 + breath * 0.07), move_x: 0.0 - beat * 6.0 })
+        }
         v.row("lyrics_head", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_left: 20.0, padding_right: 12.0, padding_top: 18.0, padding_bottom: 10.0 }) { v =>
             v.col("meta", native.Style { flex: 1.0, gap: 2.0 }) { v =>
                 v.text("t", "Lyrics", native.Style { font_size: 18.0, weight: .Heavy, color: WHITE })
                 let sub = if video.title.len() > 0 { "${video.title} · ${video.artist}" } else { "" }
                 v.lines("s", sub, 1, native.Style { font_size: 12.0, color: MUTED })
             }
-            v.col("x", native.Style { width: 34.0, height: 34.0, align: .Center, justify: .Center, press_opacity: 0.5 }) { v =>
+            if has {
+                let share_sc = v.spring("lyrics_share_sc", 1.0, native.SNAPPY)
+                v.col("share_lyrics", native.Style { width: 34.0, height: 34.0, align: .Center, justify: .Center, scale: share_sc, press_opacity: 0.55, press_scale: 0.86 }) { v =>
+                    v.on_press(.ShareLyrics)
+                    icon(mut v, "i", "share", 19.0, MUTED)
+                }
+            }
+            v.col("x", native.Style { width: 34.0, height: 34.0, align: .Center, justify: .Center, press_opacity: 0.5, press_scale: 0.85 }) { v =>
                 v.on_press(.CloseSheet)
                 icon(mut v, "i", "close", 20.0, MUTED)
             }
         }
         if s.lyrics.loading {
-            v.col("lyrics_loading", native.Style { flex: 1.0, align: .Center, justify: .Center, gap: 12.0 }) { v =>
+            let load_sc = v.spring_from("lyrics_load_in", 0.9, 1.0, native.BOUNCY)
+            let load_op = v.spring_from("lyrics_load_op", 0.5, 1.0, native.SMOOTH)
+            v.col("lyrics_loading", native.Style { flex: 1.0, align: .Center, justify: .Center, gap: 12.0, scale: load_sc, opacity: load_op }) { v =>
                 v.spinner("sp", GREEN)
                 v.text("t", "Finding lyrics…", native.Style { font_size: 13.0, color: MUTED })
             }
         } else if s.lyrics.error.len() > 0 {
-            v.col("lyrics_empty", native.Style { flex: 1.0, align: .Center, justify: .Center, gap: 10.0, padding: 26.0 }) { v =>
+            let err_op = v.spring_from("lyrics_err_op", 0.4, 1.0, native.SMOOTH)
+            v.col("lyrics_empty", native.Style { flex: 1.0, align: .Center, justify: .Center, gap: 10.0, padding: 26.0, opacity: err_op }) { v =>
                 icon(mut v, "i", "lyrics", 36.0, SEP)
                 v.text("t", s.lyrics.error.clone(), native.Style { font_size: 14.0, weight: .Bold, color: WHITE, text_align: .Center })
-                v.col("retry", native.Style { padding_x: 16.0, padding_y: 9.0, radius: 18.0, background: FIELD_BG, press_opacity: 0.7 }) { v =>
+                let retry_sc = v.spring("lyrics_retry_sc", if s.lyrics.loading { 0.94 } else { 1.0 }, native.BOUNCY)
+                v.col("retry", native.Style { padding_x: 16.0, padding_y: 9.0, radius: 18.0, background: FIELD_BG, scale: retry_sc, press_opacity: 0.7, press_scale: 0.94 }) { v =>
                     v.on_press(.ReloadLyrics)
                     v.text("l", "Try again", native.Style { font_size: 12.5, weight: .Bold, color: WHITE })
                 }
             }
         } else if s.lyrics.instrumental {
-            v.col("lyrics_inst", native.Style { flex: 1.0, align: .Center, justify: .Center, gap: 10.0 }) { v =>
+            let inst_sc = v.spring_from("lyrics_inst_in", 0.92, 1.0, native.BOUNCY)
+            let inst_op = v.spring_from("lyrics_inst_op", 0.5, 1.0, native.SMOOTH)
+            v.col("lyrics_inst", native.Style { flex: 1.0, align: .Center, justify: .Center, gap: 10.0, scale: inst_sc, opacity: inst_op }) { v =>
                 icon(mut v, "i", "lyrics", 36.0, SEP)
                 v.text("t", "Instrumental", native.Style { font_size: 15.0, weight: .Bold, color: WHITE })
                 v.text("s", "This track has no lyrics.", native.Style { font_size: 12.0, color: MUTED })
@@ -988,7 +1043,10 @@ pub fn lyrics_sheet(s: State, mut v: native.View<Msg>) {
                     for i in 0..s.lyrics.lines.len() {
                         let line = s.lyrics.lines[i].clone()
                         let is_active = i.to_i64() == active
-                        v.text("ll_$i", line.text.clone(), native.Style { font_size: if is_active { 18.0 } else { 15.0 }, weight: if is_active { .Heavy } else { .Medium }, color: if is_active { WHITE } else { MUTED }, line_height: 23.0 })
+                        let line_tone = v.spring("lyr_tone_$i", if is_active { 1.0 } else { 0.0 }, native.SMOOTH)
+                        let line_x = v.spring("lyr_x_$i", if is_active { 0.0 } else { 7.0 }, native.SNAPPY)
+                        let line_sc = v.spring("lyr_sc_$i", if is_active { 1.0 } else { 0.97 }, native.SMOOTH)
+                        v.text("ll_$i", line.text.clone(), native.Style { font_size: 15.5 + line_tone * 2.5, weight: if is_active { .Heavy } else { .Medium }, color: MUTED.mix(WHITE, line_tone), line_height: 23.0, padding_x: 10.0, padding_y: 6.0, radius: 8.0, background: BLOOD_BRIGHT.fade(line_tone * 0.13), move_x: line_x, scale: line_sc })
                     }
                 }
             }
@@ -996,12 +1054,15 @@ pub fn lyrics_sheet(s: State, mut v: native.View<Msg>) {
             v.scroll("lyrics_plain_scroll", native.Style { flex: 1.0, padding_bottom: 26.0 }) { v =>
                 v.col("lyrics_plain", native.Style { padding_x: 22.0, padding_top: 8.0, gap: 10.0 }) { v =>
                     for i in 0..s.lyrics.plain.len() {
-                        v.text("lp_$i", s.lyrics.plain[i].clone(), native.Style { font_size: 15.0, color: WHITE, line_height: 23.0 })
+                        let lp_y = v.spring_from("lp_y_$i", 10.0, 0.0, native.SMOOTH)
+                        let lp_o = v.spring_from("lp_o_$i", 0.45, 1.0, native.SMOOTH)
+                        v.text("lp_$i", s.lyrics.plain[i].clone(), native.Style { font_size: 15.0, color: WHITE, line_height: 23.0, move_y: lp_y, opacity: lp_o })
                     }
                 }
             }
         } else {
-            v.col("lyrics_none", native.Style { flex: 1.0, align: .Center, justify: .Center }) { v =>
+            let none_op = v.spring_from("lyrics_none_op", 0.4, 1.0, native.SMOOTH)
+            v.col("lyrics_none", native.Style { flex: 1.0, align: .Center, justify: .Center, opacity: none_op }) { v =>
                 v.text("t", "No lyrics available", native.Style { font_size: 14.0, color: MUTED })
             }
         }
@@ -1037,7 +1098,9 @@ pub fn history_screen(s: State, mut v: native.View<Msg>) {
     let top = v.env.top
     let bottom = v.env.bottom
     let count = s.search.recent_tracks.len()
-    v.col("hist_root", native.Style { flex: 1.0, background: BLACK, padding_top: top }) { v =>
+    let page_y = v.spring_from("hist_in_y", 16.0, 0.0, native.SMOOTH)
+    let page_o = v.spring_from("hist_in_o", 0.86, 1.0, native.SMOOTH)
+    v.col("hist_root", native.Style { flex: 1.0, background: BLACK, padding_top: top, move_y: page_y, opacity: page_o }) { v =>
         v.row("hist_head", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_left: 8.0, padding_right: 14.0, height: 54.0 }) { v =>
             v.col("back", native.Style { width: 42.0, height: 42.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
                 v.on_press(.CloseHistory)
@@ -1234,7 +1297,15 @@ pub fn stats_screen(s: State, mut v: native.View<Msg>) {
     let top = v.env.top
     let bottom = v.env.bottom
     let count = s.stats.items.len()
-    v.col("stats_root", native.Style { flex: 1.0, background: BLACK, padding_top: top }) { v =>
+    let now = v.time()
+    let beat = pulse_wave(now)
+    let breath = breath_wave(now)
+    let page_y = v.spring_from("stats_in_y", 18.0, 0.0, native.SMOOTH)
+    let page_op = v.spring_from("stats_in_o", 0.86, 1.0, native.SMOOTH)
+    let hero_sc = v.spring_from("stats_hero_sc", 0.94, 1.0, native.BOUNCY)
+    let hero_bg = BLOOD_DEEP.mix(native.rgb(0x2B060D), breath * 0.6)
+    let hero_glow = BLOOD_BRIGHT.mix(BLOOD_GLOSS, beat * 0.6)
+    v.col("stats_root", native.Style { flex: 1.0, background: BLACK, padding_top: top, move_y: page_y, opacity: page_op }) { v =>
         v.row("stats_head", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_left: 8.0, padding_right: 14.0, height: 54.0 }) { v =>
             v.col("back", native.Style { width: 42.0, height: 42.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
                 v.on_press(.CloseStats)
@@ -1253,10 +1324,17 @@ pub fn stats_screen(s: State, mut v: native.View<Msg>) {
         }
         v.scroll("stats_scroll", native.Style { flex: 1.0, padding_bottom: bottom + 24.0 }) { v =>
             v.col("stats_body", native.Style { padding_left: 16.0, padding_right: 16.0, gap: 14.0, padding_bottom: 24.0 }) { v =>
-                v.col("stats_hero", native.Style { padding: 20.0, radius: 14.0, background: BLOOD_DEEP, gradient_to: native.rgb(0x150507), gradient_angle: 140.0, border_width: 1.0, border_color: SEP, gap: 4.0 }) { v =>
+                v.col("stats_hero", native.Style { padding: 20.0, radius: 14.0, background: hero_bg, gradient_to: native.rgb(0x150507), gradient_angle: 140.0, border_width: 1.0, border_color: SEP.mix(hero_glow, 0.35 + breath * 0.35), scale: hero_sc, gap: 4.0, shadow_y: 8.0, shadow_blur: 20.0 + breath * 10.0, shadow_color: BLOOD_DEEP.fade(0.35 + breath * 0.2) }) { v =>
                     v.text("l", "Total listening time", native.Style { font_size: 12.0, weight: .Bold, color: BLOOD_BRIGHT })
                     v.text("v", format_listen_time(s.stats.total_ms), native.Style { font_size: 34.0, weight: .Heavy, color: WHITE, line_height: 40.0 })
                     v.text("s", "${plural(s.stats.total_plays, "play", "plays")} · ${plural(count, "song", "songs")}", native.Style { font_size: 12.5, color: MUTED })
+                    let wrap_sc = v.spring("stats_wrap_sc", 1.0, native.BOUNCY)
+                    v.row("wrapped_btn", native.Style { dir: .Row, align: .Center, gap: 8.0, margin_top: 10.0, padding_x: 14.0, padding_y: 10.0, radius: 20.0, background: BLOOD_BRIGHT.fade(0.18 + breath * 0.12), border_width: 1.0, border_color: BLOOD_BRIGHT.fade(0.55 + breath * 0.3), scale: wrap_sc, press_opacity: 0.78, press_scale: 0.96 }) { v =>
+                        v.on_press(.OpenWrapped)
+                        icon(mut v, "i", "auto_awesome", 17.0, BLOOD_GLOSS)
+                        v.text("t", "Open your Wrapped", native.Style { flex: 1.0, font_size: 13.5, weight: .Bold, color: WHITE })
+                        icon(mut v, "go", "chevron", 16.0, WHITE)
+                    }
                 }
                 if count == 0 {
                     v.col("stats_empty", native.Style { padding: 26.0, align: .Center, gap: 8.0 }) { v =>
@@ -1298,6 +1376,145 @@ pub fn stats_screen(s: State, mut v: native.View<Msg>) {
                                     v.lines("n", a.name.clone(), 1, native.Style { font_size: 13.5, weight: .Bold, color: WHITE })
                                     v.text("p", "${plural(a.plays, "play", "plays")} · ${format_listen_time(a.ms)}", native.Style { font_size: 11.5, color: MUTED })
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        toast_overlay(s, bottom + 16.0, mut v)
+    }
+}
+
+
+// ==================== Wrapped ====================
+
+pub fn State.top_artist_name(s: State) -> str {
+    let artists = artist_stats(s)
+    if artists.len() > 0 { return artists[0].name.clone() }
+    "No artist yet"
+}
+
+pub fn State.top_stat(s: State) -> Option<PlayStat> {
+    if s.stats.items.len() == 0 { return Option<PlayStat>.None }
+    let order = sorted_stat_indices(s.stats.items.clone())
+    if order.len() == 0 { return Option<PlayStat>.None }
+    Option<PlayStat>.Some(s.stats.items[order[0]].clone())
+}
+
+pub fn wrapped_personality(s: State) -> str {
+    if s.stats.total_plays == 0 { return "Waiting for your first beat" }
+    let artists = artist_stats(s)
+    if artists.len() >= 4 { return "Eclectic explorer" }
+    if s.stats.total_plays >= 20 { return "On repeat" }
+    if s.stats.total_ms >= 3600000 { return "Marathon listener" }
+    "Rising listener"
+}
+
+pub fn wrapped_share_text(s: State) -> str {
+    let top = s.top_stat()
+    let track = if top is .Some(it) { it.video.title.clone() } else { "nothing yet" }
+    "My Bloodify Wrapped\n${format_listen_time(s.stats.total_ms)} listened · ${plural(s.stats.total_plays, "play", "plays")}\nTop artist: ${s.top_artist_name()}\nTop track: ${track}\nPersonality: ${wrapped_personality(s)}\n— via Bloodify"
+}
+
+pub fn wrapped_screen(s: State, mut v: native.View<Msg>) {
+    let top = v.env.top
+    let bottom = v.env.bottom
+    let now = v.time()
+    let beat = pulse_wave(now)
+    let breath = breath_wave(now)
+    let page_y = v.spring_from("wrapped_in_y", 18.0, 0.0, native.SMOOTH)
+    let page_op = v.spring_from("wrapped_in_o", 0.86, 1.0, native.SMOOTH)
+    let hero_sc = v.spring_from("wrapped_hero_in", 0.90, 1.0, native.BOUNCY)
+    let hero_op = v.spring_from("wrapped_hero_op", 0.45, 1.0, native.SMOOTH)
+    let persona_sc = v.spring_from("wrapped_persona_in", 0.93, 1.0, native.BOUNCY)
+    let artist_sc = v.spring_from("wrapped_artist_in", 0.93, 1.0, native.BOUNCY)
+    let track_sc = v.spring_from("wrapped_track_in", 0.93, 1.0, native.BOUNCY)
+    let hero_bg = native.rgb(0x4A0612).mix(native.rgb(0x8A0B1E), breath * 0.6 + beat * 0.15)
+    let hero_edge = BLOOD_GLOSS.mix(BLOOD_BRIGHT, breath)
+    let count = s.stats.items.len()
+    let top_stat = s.top_stat()
+    v.col("wrapped_root", native.Style { flex: 1.0, background: BLACK, padding_top: top, move_y: page_y, opacity: page_op }) { v =>
+        v.row("wrapped_head", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_left: 8.0, padding_right: 14.0, height: 54.0 }) { v =>
+            v.col("back", native.Style { width: 42.0, height: 42.0, align: .Center, justify: .Center, press_opacity: 0.6, press_scale: 0.86 }) { v =>
+                v.on_press(.CloseWrapped)
+                icon(mut v, "i", "arrow_back", 24.0, WHITE)
+            }
+            v.col("meta", native.Style { flex: 1.0, gap: 1.0 }) { v =>
+                v.text("t", "Wrapped", native.Style { font_size: 21.0, weight: .Heavy, color: WHITE })
+                v.text("s", "Your listening year in colour", native.Style { font_size: 11.5, color: MUTED })
+            }
+            if s.stats.total_plays > 0 {
+                let share_sc = v.spring("wrapped_share_sc", 1.0, native.SNAPPY)
+                v.col("wrapped_share", native.Style { width: 38.0, height: 38.0, align: .Center, justify: .Center, scale: share_sc, press_opacity: 0.6, press_scale: 0.86 }) { v =>
+                    v.on_press(.ShareWrapped)
+                    icon(mut v, "i", "share", 20.0, WHITE)
+                }
+            }
+        }
+        v.scroll("wrapped_scroll", native.Style { flex: 1.0, padding_bottom: bottom + 26.0 }) { v =>
+            v.col("wrapped_body", native.Style { padding_x: 16.0, gap: 14.0, padding_bottom: 24.0 }) { v =>
+                v.col("wrapped_hero", native.Style { padding: 22.0, radius: 18.0, background: hero_bg, gradient_to: native.rgb(0x160408), gradient_angle: 150.0, border_width: 1.0, border_color: hero_edge.fade(0.5 + breath * 0.3), shadow_y: 10.0, shadow_blur: 24.0 + breath * 12.0, shadow_color: BLOOD_DEEP.fade(0.4 + breath * 0.2), scale: hero_sc, opacity: hero_op, gap: 6.0, align: .Center }) { v =>
+                    v.col("emblem_wrap", native.Style { align: .Center }) { v =>
+                        blood_drop_emblem(mut v, "emblem", 64.0)
+                    }
+                    v.text("kicker", "BLOODIFY WRAPPED", native.Style { font_size: 10.5, weight: .Bold, color: BLOOD_GLOSS, letter_spacing: 1.6 })
+                    v.text("wrapped_time", format_listen_time(s.stats.total_ms), native.Style { font_size: 40.0, weight: .Heavy, color: WHITE, line_height: 46.0 })
+                    v.text("wrapped_meta", "${plural(s.stats.total_plays, "play", "plays")} · ${plural(count, "song", "songs")}", native.Style { font_size: 12.5, color: MUTED })
+                }
+                if count == 0 {
+                    v.col("wrapped_empty", native.Style { padding: 24.0, radius: 14.0, background: CARD_BG, border_width: 1.0, border_color: SEP, align: .Center, gap: 8.0 }) { v =>
+                        icon(mut v, "i", "stats", 38.0, SEP)
+                        v.text("t", "Your story starts with one play", native.Style { font_size: 15.0, weight: .Bold, color: WHITE, text_align: .Center })
+                        v.text("s", "Play a few songs and come back to see your top artists, tracks and listening personality.", native.Style { font_size: 12.5, color: MUTED, text_align: .Center, line_height: 18.0 })
+                    }
+                } else {
+                    v.col("wrapped_persona", native.Style { padding: 16.0, radius: 14.0, background: SURFACE, border_width: 1.0, border_color: SEP, scale: persona_sc, gap: 4.0 }) { v =>
+                        v.text("l", "Your listening personality", native.Style { font_size: 11.5, weight: .Bold, color: MUTED, letter_spacing: 0.6 })
+                        v.text("t", wrapped_personality(s), native.Style { font_size: 22.0, weight: .Heavy, color: WHITE })
+                        v.text("s", "Built from ${plural(s.stats.total_plays, "play", "plays")} and ${plural(count, "track", "tracks")}.", native.Style { font_size: 12.0, color: MUTED })
+                    }
+                    v.row("wrapped_artist_card", native.Style { align: .Center, gap: 14.0, padding: 16.0, radius: 14.0, background: CARD_BG, border_width: 1.0, border_color: SEP, scale: artist_sc }) { v =>
+                        v.col("ic", native.Style { width: 48.0, height: 48.0, radius: 24.0, background: BLOOD_DEEP, gradient_to: GREEN, gradient_angle: 145.0, align: .Center, justify: .Center }) { v =>
+                            icon(mut v, "i", "person", 24.0, ON_ACCENT)
+                        }
+                        v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                            v.text("l", "Top artist", native.Style { font_size: 11.5, weight: .Bold, color: MUTED })
+                            v.text("n", s.top_artist_name(), native.Style { font_size: 18.0, weight: .Heavy, color: WHITE })
+                        }
+                        let artists = artist_stats(s)
+                        if artists.len() > 0 {
+                            v.text("p", "${artists[0].plays}x", native.Style { font_size: 13.0, weight: .Bold, color: GREEN })
+                        }
+                    }
+                    if top_stat is .Some(it) {
+                        v.row("wrapped_track_card", native.Style { align: .Center, gap: 14.0, padding: 16.0, radius: 14.0, background: CARD_BG, border_width: 1.0, border_color: SEP, scale: track_sc }) { v =>
+                            artwork(mut v, "art", it.video.art(), 52.0, 8.0)
+                            v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                                v.text("l", "Top track", native.Style { font_size: 11.5, weight: .Bold, color: MUTED })
+                                v.lines("n", it.video.title.clone(), 1, native.Style { font_size: 15.5, weight: .Bold, color: WHITE })
+                                v.lines("a", it.video.artist.clone(), 1, native.Style { font_size: 11.5, color: MUTED })
+                            }
+                            v.text("p", "${it.plays}x", native.Style { font_size: 13.0, weight: .Bold, color: GREEN })
+                        }
+                    }
+                    v.text("top_t", "Top tracks of your story", native.Style { font_size: 15.0, weight: .Heavy, color: WHITE, padding_top: 2.0 })
+                    let order = sorted_stat_indices(s.stats.items.clone())
+                    let shown = if order.len() < 5 { order.len() } else { 5u64 }
+                    v.col("wrapped_tracks", native.Style { gap: 4.0 }) { v =>
+                        for i in 0..shown {
+                            let it = s.stats.items[order[i]].clone()
+                            let vid = it.video.id.clone()
+                            let row_y = v.spring_from("wt_in_$i", 12.0, 0.0, native.SMOOTH)
+                            let row_op = v.spring_from("wt_op_$i", 0.45, 1.0, native.SMOOTH)
+                            v.row("wt_$vid", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_x: 8.0, padding_y: 7.0, radius: 10.0, background: CARD_BG, move_y: row_y, opacity: row_op }) { v =>
+                                v.text("rank", "${i + 1}", native.Style { width: 18.0, font_size: 12.0, weight: .Bold, color: MUTED })
+                                artwork(mut v, "art", it.video.art(), 42.0, 6.0)
+                                v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                                    v.lines("t", it.video.title.clone(), 1, native.Style { font_size: 13.5, weight: .Bold, color: WHITE })
+                                    v.lines("a", it.video.artist.clone(), 1, native.Style { font_size: 11.5, color: MUTED })
+                                }
+                                v.text("p", "${it.plays}x", native.Style { font_size: 12.0, weight: .Bold, color: GREEN })
                             }
                         }
                     }

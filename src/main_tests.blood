@@ -1019,3 +1019,142 @@ test "stats and lyrics cache restore from storage" {
     assert t.app.state.lyrics_cache[0].video_id == "lyx"
     assert t.app.state.lyrics_cache[0].lines[0].text == "Cached line"
 }
+
+test "pin songs to home speed dial, unpin and open" {
+    let s = initial_state()
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    let home = "root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner"
+    t.tap("${home}/trend_kJQP7kiw5Fk/more")
+    t.tap("root_layer/nav/sheet/song_sheet/pin")
+    assert t.app.state.pins.len() == 1
+    assert t.app.state.pins[0].kind == "video"
+    assert t.app.state.pins[0].id == "kJQP7kiw5Fk"
+    assert t.app.state.pins[0].title == "Despacito"
+    assert t.called("storage", "set").contains("youtify_pins_v1")
+    assert t.has("${home}/pins_grid/prow0/pin_video_kJQP7kiw5Fk")
+    assert t.text("${home}/pins_grid/prow0/pin_video_kJQP7kiw5Fk/meta/t") == "Despacito"
+    t.tap("${home}/pins_grid/prow0/pin_video_kJQP7kiw5Fk")
+    assert t.app.state.player.current().unwrap_or(Video {}).id == "kJQP7kiw5Fk"
+    assert t.app.state.player.playing
+    assert t.app.state.player.queue_title == "Speed dial"
+    t.tap("${home}/trend_kJQP7kiw5Fk/more")
+    t.tap("root_layer/nav/sheet/song_sheet/pin")
+    assert t.app.state.pins.len() == 0
+    assert !t.has("${home}/pins_grid")
+}
+
+test "pin an album and restore pins from storage" {
+    let s = initial_state()
+    s.loaded_auth = true
+    s.loaded_player = true
+    s.loaded_favs = true
+    s.loaded_liked = true
+    s.loaded_pls = true
+    s.loaded_settings = true
+    s.loaded_recent = true
+    s.loaded_recent_tracks = true
+    s.loaded_downloads = true
+    s.loaded_stats = true
+    s.loaded_lyrics = true
+    s.booted = true
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.reply("storage", 200, "[{\"kind\":\"album\",\"id\":\"PLtest\",\"playlist_id\":\"PLtest\",\"title\":\"Pinned Mix\",\"artist\":\"Curator\",\"art\":\"\"}]")
+    assert t.app.state.loaded_pins
+    assert t.app.state.pins.len() == 1
+    assert t.app.state.pins[0].kind == "album"
+    assert t.has("root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner/pins_grid/prow0/pin_album_PLtest")
+    t.tap("root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner/mixes_strip/card_PLDIoUOhQQPlWm_njQtKkNIk5RYSGgzomm")
+    assert t.has("root_layer/nav/main/tabs/home/page/stack/collection")
+    t.tap("root_layer/nav/main/tabs/home/page/stack/collection/coll_scroll/coll_inner/coll_top/more")
+    assert t.has("root_layer/nav/sheet/coll_opts/actions/pin_coll")
+    t.tap("root_layer/nav/sheet/coll_opts/actions/pin_coll")
+    assert !t.has("root_layer/nav/sheet")
+    assert t.app.state.pins.len() == 2
+    assert t.app.state.pins[0].kind == "album"
+    assert t.app.state.pins[0].title == "My Mix Songs"
+    t.tap("root_layer/nav/main/tabs/home/page/stack/collection/coll_scroll/coll_inner/coll_top/back")
+    t.tap("root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner/pins_head/more")
+    assert t.app.state.pins.len() == 0
+    assert t.app.state.toast == "Speed dial cleared"
+}
+
+test "song radio builds a queue from related tracks" {
+    let s = initial_state()
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.tap("root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner/trend_kJQP7kiw5Fk/more")
+    t.tap("root_layer/nav/sheet/song_sheet/radio")
+    assert !t.has("root_layer/nav/sheet")
+    assert t.app.state.player.queue.len() == 1
+    assert t.app.state.player.queue_title == "Song radio · Despacito"
+    assert t.called("http", "fetch").contains("/youtube/related/kJQP7kiw5Fk")
+    t.reply("http", 200, "{\"items\":[{\"id\":\"kJQP7kiw5Fk\",\"title\":\"Despacito\",\"artist\":\"Luis Fonsi, Daddy Yankee\",\"duration\":\"4:42\"},{\"id\":\"rad1\",\"title\":\"Radio One\",\"artist\":\"Artist R\",\"duration\":\"3:10\"},{\"id\":\"rad2\",\"title\":\"Radio Two\",\"artist\":\"Artist S\",\"duration\":\"2:55\"}]}")
+    assert t.app.state.player.queue.len() == 3
+    assert t.app.state.player.queue[0].id == "kJQP7kiw5Fk"
+    assert t.app.state.player.queue[1].id == "rad1"
+    assert t.app.state.player.queue[2].id == "rad2"
+    assert t.app.state.player.original_queue.len() == 3
+}
+
+test "wrapped shows listening story and shares it" {
+    let s = initial_state()
+    let v1 = Video { id: "wr1", title: "Wrapped Hit", artist: "Wrapped Artist", duration: "3:00" }
+    let v2 = Video { id: "wr2", title: "Second Hit", artist: "Wrapped Artist", duration: "3:00" }
+    let d = Video { id: "wr3", title: "Third Hit", artist: "Wrapped Artist", duration: "3:00" }
+    s.player.queue = [v1.clone()]
+    s.player.index = 0
+    s.player.playing = true
+    s.player.loading = false
+    s.player.audio_url = "https://example.com/wr1.m4a"
+    s.player.duration = 180.0
+    s.player.last_tick_pos = 64.0
+    s.player.listened_ms = 60000.0
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.emit("audio", "state", "{\"playing\":true,\"position\":65.0,\"duration\":180.0,\"ended\":false,\"loading\":false,\"error\":\"\"}")
+    t.app.state.stats.items.push(PlayStat { video: v2.clone(), plays: 4, ms: 240000, last_at: 20 })
+    t.app.state.stats.items.push(PlayStat { video: d.clone(), plays: 2, ms: 90000, last_at: 30 })
+    t.open_tab("root_layer/nav/main/tabs/library")
+    t.tap("${LP}/lib_extras/lib_stats")
+    assert t.has("root_layer/nav/stats/stats_root/stats_scroll/stats_body/stats_hero/wrapped_btn")
+    t.tap("root_layer/nav/stats/stats_root/stats_scroll/stats_body/stats_hero/wrapped_btn")
+    assert t.has("root_layer/nav/wrapped/wrapped_root")
+    assert t.text("root_layer/nav/wrapped/wrapped_root/wrapped_scroll/wrapped_body/wrapped_hero/wrapped_time") == "1m"
+    assert t.text("root_layer/nav/wrapped/wrapped_root/wrapped_scroll/wrapped_body/wrapped_artist_card/m/n") == "Wrapped Artist"
+    assert t.has("root_layer/nav/wrapped/wrapped_root/wrapped_scroll/wrapped_body/wrapped_track_card")
+    t.tap("root_layer/nav/wrapped/wrapped_root/wrapped_head/wrapped_share")
+    assert t.called("share", "text").contains("My Bloodify Wrapped")
+    assert t.called("share", "text").contains("Top artist: Wrapped Artist")
+    assert t.app.state.toast == "Wrapped shared"
+    t.tap("root_layer/nav/wrapped/wrapped_root/wrapped_head/back")
+    assert !t.has("root_layer/nav/wrapped")
+    assert t.has("root_layer/nav/stats/stats_root")
+}
+
+test "wrapped empty state invites listening" {
+    let t = native.Test.open<State, Msg>(initial_state(), draw, on)
+    t.open_tab("root_layer/nav/main/tabs/library")
+    t.tap("${LP}/lib_extras/lib_stats")
+    t.tap("root_layer/nav/stats/stats_root/stats_scroll/stats_body/stats_hero/wrapped_btn")
+    assert t.has("root_layer/nav/wrapped/wrapped_root/wrapped_scroll/wrapped_body/wrapped_empty")
+    assert !t.has("root_layer/nav/wrapped/wrapped_root/wrapped_head/wrapped_share")
+}
+
+test "lyrics sheet shares lyrics and animates active line" {
+    let s = initial_state()
+    let v1 = Video { id: "shl1", title: "Share Song", artist: "Artist", duration: "3:00" }
+    s.player.queue = [v1.clone()]
+    s.player.index = 0
+    s.player.playing = true
+    s.player.loading = false
+    s.player.audio_url = "https://example.com/shl1.m4a"
+    s.player.duration = 180.0
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.tap("root_layer/nav/main/tabs/home/page/mini_wrap/mini_card/mini_row/tap")
+    t.tap("root_layer/nav/main/player/player_root/bottom_bar/lyrics")
+    t.reply("http", 200, "{\"syncedLyrics\":\"[00:00.50]First line\\n[00:10.00]Second line\",\"instrumental\":false}")
+    t.emit("audio", "state", "{\"playing\":true,\"position\":12.0,\"duration\":180.0,\"ended\":false,\"loading\":false,\"error\":\"\"}")
+    assert t.has("root_layer/nav/sheet/lyrics_root/lyrics_head/share_lyrics")
+    t.tap("root_layer/nav/sheet/lyrics_root/lyrics_head/share_lyrics")
+    assert t.called("share", "text").contains("Share Song")
+    assert t.called("share", "text").contains("Second line")
+    assert t.app.state.toast == "Lyrics shared"
+}

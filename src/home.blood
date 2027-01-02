@@ -65,8 +65,10 @@ priv fn quick_grid(s: State, mut v: native.View<Msg>) {
 }
 
 priv fn quick_cell(s: State, albums: Vec<MusicAlbum>, i: u64, key: str, mut v: native.View<Msg>) {
+    let qc_y = v.spring_from("qc_in_y_${key}", 12.0, 0.0, native.SMOOTH)
+    let qc_o = v.spring_from("qc_in_o_${key}", 0.55, 1.0, native.SMOOTH)
     if i == 0 {
-        v.row(key, native.Style { flex: 1.0, height: 56.0, dir: .Row, align: .Center, radius: 5.0, background: native.rgb(0x1E0B0F), border_width: 1.0, border_color: SEP, overflow: .Hidden, press_opacity: 0.8, press_scale: 0.96 }) { v =>
+        v.row(key, native.Style { flex: 1.0, height: 56.0, dir: .Row, align: .Center, radius: 5.0, background: native.rgb(0x1E0B0F), border_width: 1.0, border_color: SEP, overflow: .Hidden, move_y: qc_y, opacity: qc_o, press_opacity: 0.8, press_scale: 0.96 }) { v =>
             v.on_press(.OpenLiked)
             v.col("art", native.Style { width: 56.0, height: 56.0, align: .Center, justify: .Center, background: BLOOD_DEEP, gradient_to: BLOOD_BRIGHT, gradient_angle: 135.0 }) { v =>
                 icon(mut v, "h", "heart", 22.0, ON_ACCENT)
@@ -76,10 +78,48 @@ priv fn quick_cell(s: State, albums: Vec<MusicAlbum>, i: u64, key: str, mut v: n
     } else {
         let a = albums[i - 1].clone()
         let unavail = s.is_playlist_unavailable(a.playlist_id.clone())
-        v.row(key, native.Style { flex: 1.0, height: 56.0, dir: .Row, align: .Center, radius: 5.0, background: native.rgb(0x1E0B0F), border_width: 1.0, border_color: SEP.fade(0.75), overflow: .Hidden, opacity: if unavail { 0.45 } else { 1.0 }, press_opacity: 0.8, press_scale: 0.96 }) { v =>
+        v.row(key, native.Style { flex: 1.0, height: 56.0, dir: .Row, align: .Center, radius: 5.0, background: native.rgb(0x1E0B0F), border_width: 1.0, border_color: SEP.fade(0.75), overflow: .Hidden, move_y: qc_y, opacity: if unavail { 0.45 * qc_o } else { qc_o }, press_opacity: 0.8, press_scale: 0.96 }) { v =>
             v.on_press(.OpenAlbum(a.clone()))
             v.image("art", a.art(), .Cover, native.Style { width: 56.0, height: 56.0, background: SURFACE })
             v.lines("t", a.title.clone(), 2, native.Style { flex: 1.0, padding_left: 9.0, padding_right: 8.0, font_size: 12.0, weight: .Bold, color: WHITE, line_height: 15.0 })
+        }
+    }
+}
+
+priv fn pin_cell(s: State, pin: Pin, i: u64, mut v: native.View<Msg>) {
+    let key = "pin_${pin.kind}_${pin.id}"
+    let app_y = v.spring_from("pin_in_y_${pin.kind}_${pin.id}", 12.0, 0.0, native.SMOOTH)
+    let app_o = v.spring_from("pin_in_o_${pin.kind}_${pin.id}", 0.55, 1.0, native.SMOOTH)
+    v.row(key, native.Style { flex: 1.0, height: 56.0, dir: .Row, align: .Center, radius: 6.0, background: native.rgb(0x1E0B0F), border_width: 1.0, border_color: SEP.fade(0.75), overflow: .Hidden, move_y: app_y, opacity: app_o, press_opacity: 0.8, press_scale: 0.96 }) { v =>
+        v.on_press(.OpenPin(i))
+        v.col("art_box", native.Style { width: 56.0, height: 56.0, background: SURFACE }) { v =>
+            if pin.art.len() > 0 {
+                v.image("art", pin.art.clone(), .Cover, native.Style { width: 56.0, height: 56.0, background: SURFACE })
+            } else {
+                v.col("art", native.Style { width: 56.0, height: 56.0, align: .Center, justify: .Center, background: BLOOD_DEEP, gradient_to: BLOOD_BRIGHT, gradient_angle: 135.0 }) { v =>
+                    icon(mut v, "i", if pin.kind == "album" { "album" } else { "queue" }, 22.0, ON_ACCENT)
+                }
+            }
+        }
+        v.col("meta", native.Style { flex: 1.0, padding_left: 9.0, padding_right: 8.0, gap: 1.0 }) { v =>
+            v.lines("t", pin.title.clone(), 1, native.Style { font_size: 12.0, weight: .Bold, color: WHITE })
+            v.lines("s", if pin.kind == "album" { "Playlist · ${pin.artist}" } else { pin.artist.clone() }, 1, native.Style { font_size: 10.0, color: MUTED })
+        }
+    }
+}
+
+priv fn pins_grid(s: State, mut v: native.View<Msg>) {
+    if s.pins.len() == 0 { return }
+    section_heading(mut v, "pins_head", "Speed dial", "Clear", .ClearPins)
+    v.col("pins_grid", native.Style { padding_left: 16.0, padding_right: 16.0, padding_top: 2.0, padding_bottom: 6.0, gap: 8.0 }) { v =>
+        let i = 0u64
+        while i < s.pins.len() {
+            v.row("prow${i / 2}", native.Style { dir: .Row, gap: 8.0 }) { v =>
+                pin_cell(s, s.pins[i].clone(), i, mut v)
+                if i + 1 < s.pins.len() { pin_cell(s, s.pins[i + 1].clone(), i + 1, mut v) }
+                else { v.space("pempty", native.Style { flex: 1.0 }) }
+            }
+            i += 2
         }
     }
 }
@@ -106,6 +146,7 @@ pub fn home_screen(s: State, mut v: native.View<Msg>) {
             }
             home_top(s, mut v)
             quick_grid(s, mut v)
+            pins_grid(s, mut v)
             shelf(s, "mixes", "Your top mixes", top_mix_albums(), .SeeAll("Your top mixes"), mut v)
             shelf(s, "albums", "Albums & playlists", s.albums.clone(), .SeeAll("Albums & playlists"), mut v)
             section_heading(mut v, "recent", "Recently played", "See all", .SeeAll("Recently played"))

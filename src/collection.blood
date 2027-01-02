@@ -13,8 +13,10 @@ pub fn collection_screen(s: State, mut v: native.View<Msg>) {
         s.artwork_color_for(art_for_color, native.rgb(0x4A0814)).mix(native.rgb(0x4A0612), 0.38)
     }
     let playing_this = s.player.playing && s.player.queue_title == c.title && c.title.len() > 0
+    let enter_y = v.spring_from("coll_in_y", 16.0, 0.0, native.SMOOTH)
+    let enter_o = v.spring_from("coll_in_o", 0.86, 1.0, native.SMOOTH)
 
-    v.scroll("coll_scroll", native.Style { flex: 1.0, background: bg, gradient_to: BLACK, gradient_angle: 180.0, padding_bottom: 28.0 }) { v =>
+    v.scroll("coll_scroll", native.Style { flex: 1.0, background: bg, gradient_to: BLACK, gradient_angle: 180.0, padding_bottom: 28.0, move_y: enter_y, opacity: enter_o }) { v =>
         v.col("coll_inner", native.Style { padding_top: top }) { v =>
             if !is_album_grid {
                 v.col("drip_top", native.Style { position: .Absolute, left: 0.0, right: 0.0, top: 0.0, width_pct: 100.0, overflow: .Hidden }) { v =>

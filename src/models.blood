@@ -106,6 +106,16 @@ pub fn CommunityPlaylist.art(c: CommunityPlaylist) -> str {
 }
 
 @derive(Eq, std.Json)
+pub struct Pin {
+    kind: str = "album"
+    id: str = ""
+    playlist_id: str = ""
+    title: str = ""
+    artist: str = ""
+    art: str = ""
+}
+
+@derive(Eq, std.Json)
 pub struct AuthUser {
     id: str = ""
     @std.Json(rename_all: "camelCase") email: str = ""

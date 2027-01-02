@@ -295,7 +295,9 @@ pub fn search_all_playlists_screen(s: State, mut v: native.View<Msg>) {
     for a in s.search.all_albums {
         items.push((a.title.clone(), "Playlist · ${a.artist}", a.art(), false, .OpenAlbum(a.clone())))
     }
-    v.col("all_pl_root", native.Style { flex: 1.0, background: BLACK }) { v =>
+    let page_y = v.spring_from("all_pl_in_y", 16.0, 0.0, native.SMOOTH)
+    let page_o = v.spring_from("all_pl_in_o", 0.86, 1.0, native.SMOOTH)
+    v.col("all_pl_root", native.Style { flex: 1.0, background: BLACK, move_y: page_y, opacity: page_o }) { v =>
         v.scroll("all_pl_scroll", native.Style { flex: 1.0, padding_bottom: 28.0 }) { v =>
             if s.search.all_loading && items.len() == 0 {
                 spinner_box(mut v, "spin", GREEN)

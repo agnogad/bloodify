@@ -132,6 +132,7 @@ pub struct ArtistStat {
 @derive(Eq, std.Json)
 pub struct StatsState {
     show: bool = false
+    wrapped_open: bool = false
     items: Vec<PlayStat> = []
     total_plays: u64 = 0
     total_ms: u64 = 0
@@ -374,8 +375,12 @@ pub struct State {
     loaded_downloads: bool = false
     loaded_stats: bool = false
     loaded_lyrics: bool = false
+    loaded_pins: bool = false
     anim_tick: u64 = 0
     tab: u64 = 0
+    tab_prev: u64 = 0
+    tab_motion: u64 = 0
+    library_motion: u64 = 0
     next_req: u64 = 0
     reqs: Vec<Req> = []
     token: str = ""
@@ -402,6 +407,7 @@ pub struct State {
     recent: Vec<Video> = []
     albums: Vec<MusicAlbum> = []
     mixes: Vec<MusicAlbum> = []
+    pins: Vec<Pin> = []
     home_filter: str = "All"
     catalog_loading: bool = false
     // Library

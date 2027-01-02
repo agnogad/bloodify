@@ -1,7 +1,7 @@
 namespace app
 
 priv fn sheet_action(key: str, icon_name: str, label: str, move msg: Msg, mut v: native.View<Msg>) {
-    v.row(key, native.Style { dir: .Row, align: .Center, gap: 14.0, padding_x: 20.0, padding_y: 15.0, press_opacity: 0.6, press_background: gray(0.06) }) { v =>
+    v.row(key, native.Style { dir: .Row, align: .Center, gap: 14.0, padding_x: 20.0, padding_y: 15.0, press_opacity: 0.6, press_scale: 0.985, press_background: gray(0.06) }) { v =>
         v.on_press(msg.clone())
         icon(mut v, "i", icon_name.clone(), 22.0, WHITE)
         v.text("l", label.clone(), native.Style { flex: 1.0, font_size: 15.5, weight: .Semibold, color: WHITE })
@@ -49,7 +49,9 @@ priv fn sort_option_row(key: str, label: str, mode: str, current: str, mut v: na
 
 priv fn coll_sort_sheet(s: State, mut v: native.View<Msg>) {
     let cur = s.coll.sort_mode.clone()
-    v.col("coll_sort_sheet", native.Style { flex: 1.0, background: SHEET_BG, padding_top: 12.0, padding_bottom: 20.0 }) { v =>
+    let sheet_y = v.spring_from("coll_sort_in_y", 18.0, 0.0, native.SMOOTH)
+    let sheet_o = v.spring_from("coll_sort_in_o", 0.85, 1.0, native.SMOOTH)
+    v.col("coll_sort_sheet", native.Style { flex: 1.0, background: SHEET_BG, padding_top: 12.0, padding_bottom: 20.0, move_y: sheet_y, opacity: sheet_o }) { v =>
         v.col("grab", native.Style { align: .Center, padding_bottom: 10.0 }) { v =>
             v.space("bar", native.Style { width: 38.0, height: 4.0, radius: 2.0, background: gray(0.24) })
         }
@@ -65,7 +67,9 @@ priv fn coll_options_sheet(s: State, mut v: native.View<Msg>) {
     let has = s.coll.tracks.len() > 0
     let show_lib = s.coll.kind == "album" && s.coll.album is .Some(_)
     let liked = if s.coll.album is .Some(a) { s.is_liked_album(a.playlist_id) } else { false }
-    v.col("coll_opts", native.Style { flex: 1.0, background: SHEET_BG }) { v =>
+    let sheet_y = v.spring_from("coll_opts_in_y", 20.0, 0.0, native.SMOOTH)
+    let sheet_o = v.spring_from("coll_opts_in_o", 0.85, 1.0, native.SMOOTH)
+    v.col("coll_opts", native.Style { flex: 1.0, background: SHEET_BG, move_y: sheet_y, opacity: sheet_o }) { v =>
         sheet_header(mut v, "Options")
         v.col("actions", native.Style { padding_bottom: 16.0 }) { v =>
             if has {
@@ -79,13 +83,20 @@ priv fn coll_options_sheet(s: State, mut v: native.View<Msg>) {
             if show_lib {
                 sheet_action("lib", if liked { "heart" } else { "heart_o" }, if liked { "Remove from Your Library" } else { "Add to Your Library" }, .ToggleCollAlbum, mut v)
             }
+            if s.coll.album is .Some(pin_album) {
+                let pinned = s.is_pin_album(pin_album.playlist_id.clone())
+                sheet_action("pin_coll", if pinned { "check_circle" } else { "plus" }, if pinned { "Unpin from Home speed dial" } else { "Pin playlist to Home speed dial" }, .TogglePinAlbum(pin_album.clone()), mut v)
+            }
         }
     }
 }
 
 priv fn song_sheet(s: State, video: Video, mut v: native.View<Msg>) {
     let liked = s.is_favorite(video.id.clone())
-    v.scroll("song_sheet", native.Style { flex: 1.0, background: SHEET_BG, padding_bottom: 24.0 }) { v =>
+    let pinned = s.is_pin_video(video.id.clone())
+    let sheet_y = v.spring_from("song_sheet_in_y", 22.0, 0.0, native.SMOOTH)
+    let sheet_o = v.spring_from("song_sheet_in_o", 0.85, 1.0, native.SMOOTH)
+    v.scroll("song_sheet", native.Style { flex: 1.0, background: SHEET_BG, padding_bottom: 24.0, move_y: sheet_y, opacity: sheet_o }) { v =>
         v.row("head", native.Style { dir: .Row, align: .Center, gap: 12.0, padding_x: 20.0, padding_top: 20.0, padding_bottom: 14.0 }) { v =>
             artwork(mut v, "art", video.art(), 58.0, 6.0)
             v.col("meta", native.Style { flex: 1.0, gap: 3.0 }) { v =>
@@ -103,6 +114,8 @@ priv fn song_sheet(s: State, video: Video, mut v: native.View<Msg>) {
         }
         sheet_action("like", if liked { "heart" } else { "heart_o" }, if liked { "Remove from Liked Songs" } else { "Add to Liked Songs" }, .ToggleFavorite(video.clone()), mut v)
         sheet_action("play_next", "queue", "Play next", .PlayNext(video.clone()), mut v)
+        sheet_action("radio", "auto_awesome", "Start song radio", .StartRadio(video.clone()), mut v)
+        sheet_action("pin", if pinned { "check_circle" } else { "plus" }, if pinned { "Unpin from Home speed dial" } else { "Pin to Home speed dial" }, .TogglePinVideo(video.clone()), mut v)
         if s.is_downloading(video.id.clone()) {
             sheet_action("download", "close", "Cancel download", .CancelDownload(video.id.clone()), mut v)
         } else if s.is_downloaded(video.id.clone()) {
@@ -141,7 +154,9 @@ priv fn add_sheet(s: State, mut v: native.View<Msg>) {
     let q = s.sheet_query.trim().ascii_lower_str()
     let is_liked = s.is_favorite(video.id.clone())
     let filtered = add_filtered(s)
-    v.col("add_sheet", native.Style { flex: 1.0, background: SHEET_BG }) { v =>
+    let sheet_y = v.spring_from("add_sheet_in_y", 20.0, 0.0, native.SMOOTH)
+    let sheet_o = v.spring_from("add_sheet_in_o", 0.85, 1.0, native.SMOOTH)
+    v.col("add_sheet", native.Style { flex: 1.0, background: SHEET_BG, move_y: sheet_y, opacity: sheet_o }) { v =>
         v.row("head", native.Style { dir: .Row, align: .Center, justify: .Between, padding_left: 18.0, padding_right: 10.0, padding_top: 14.0, padding_bottom: 8.0 }) { v =>
             v.text("t", "Add to playlist", native.Style { flex: 1.0, font_size: 18.0, weight: .Heavy, color: WHITE })
             v.row("new", native.Style { dir: .Row, align: .Center, gap: 4.0, padding_x: 8.0, padding_y: 6.0, press_opacity: 0.6 }) { v =>
@@ -206,7 +221,9 @@ priv fn add_sheet(s: State, mut v: native.View<Msg>) {
 priv fn create_sheet(s: State, mut v: native.View<Msg>) {
     let auth = s.token.len() > 0
     let pub = auth && s.sheet_public
-    v.col("create_sheet", native.Style { flex: 1.0, background: SHEET_BG }) { v =>
+    let sheet_y = v.spring_from("create_sheet_in_y", 20.0, 0.0, native.SMOOTH)
+    let sheet_o = v.spring_from("create_sheet_in_o", 0.85, 1.0, native.SMOOTH)
+    v.col("create_sheet", native.Style { flex: 1.0, background: SHEET_BG, move_y: sheet_y, opacity: sheet_o }) { v =>
         sheet_header(mut v, "Create playlist")
         v.col("body", native.Style { padding_x: 20.0, gap: 14.0 }) { v =>
             v.text("lbl", "Playlist name", native.Style { font_size: 12.0, weight: .Bold, color: MUTED })
@@ -244,7 +261,9 @@ priv fn create_sheet(s: State, mut v: native.View<Msg>) {
 }
 
 priv fn playlist_settings_sheet(s: State, mut v: native.View<Msg>) {
-    v.col("pls_sheet", native.Style { flex: 1.0, background: SHEET_BG }) { v =>
+    let sheet_y = v.spring_from("pls_sheet_in_y", 20.0, 0.0, native.SMOOTH)
+    let sheet_o = v.spring_from("pls_sheet_in_o", 0.85, 1.0, native.SMOOTH)
+    v.col("pls_sheet", native.Style { flex: 1.0, background: SHEET_BG, move_y: sheet_y, opacity: sheet_o }) { v =>
         sheet_header(mut v, "Playlist settings")
         if s.sheet_playlist is .Some(pl) {
             let current = find_playlist(s, pl.id.clone()).unwrap_or(pl.clone())
@@ -295,7 +314,9 @@ priv fn playlist_settings_sheet(s: State, mut v: native.View<Msg>) {
 }
 
 priv fn rename_sheet(s: State, mut v: native.View<Msg>) {
-    v.col("rename_sheet", native.Style { flex: 1.0, background: SHEET_BG }) { v =>
+    let sheet_y = v.spring_from("rename_sheet_in_y", 20.0, 0.0, native.SMOOTH)
+    let sheet_o = v.spring_from("rename_sheet_in_o", 0.85, 1.0, native.SMOOTH)
+    v.col("rename_sheet", native.Style { flex: 1.0, background: SHEET_BG, move_y: sheet_y, opacity: sheet_o }) { v =>
         sheet_header(mut v, "Rename playlist")
         v.col("body", native.Style { padding_x: 20.0, gap: 14.0 }) { v =>
             v.field("name", s.sheet_name.clone(), native.Field { placeholder: "Playlist name", placeholder_color: MUTED, capitalize: .Words, return_key: .Done, tint: GREEN, max_length: 80 }, native.Style { height: 50.0, padding_x: 14.0, radius: 8.0, background: FIELD_BG, border_width: 1.0, border_color: SEP, font_size: 15.0, color: WHITE }) { move t => .SheetName(move t) }
@@ -315,7 +336,9 @@ priv fn rename_sheet(s: State, mut v: native.View<Msg>) {
 }
 
 priv fn remove_songs_sheet(s: State, mut v: native.View<Msg>) {
-    v.col("remove_sheet", native.Style { flex: 1.0, background: SHEET_BG }) { v =>
+    let sheet_y = v.spring_from("remove_sheet_in_y", 20.0, 0.0, native.SMOOTH)
+    let sheet_o = v.spring_from("remove_sheet_in_o", 0.85, 1.0, native.SMOOTH)
+    v.col("remove_sheet", native.Style { flex: 1.0, background: SHEET_BG, move_y: sheet_y, opacity: sheet_o }) { v =>
         if s.sheet_playlist is .Some(pl) {
             let current = find_playlist(s, pl.id.clone()).unwrap_or(pl.clone())
             v.row("head", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_left: 20.0, padding_right: 14.0, padding_top: 18.0, padding_bottom: 12.0 }) { v =>
@@ -354,7 +377,9 @@ priv fn remove_songs_sheet(s: State, mut v: native.View<Msg>) {
 }
 
 priv fn import_sheet(s: State, mut v: native.View<Msg>) {
-    v.col("import_sheet", native.Style { flex: 1.0, background: SHEET_BG }) { v =>
+    let sheet_y = v.spring_from("import_sheet_in_y", 20.0, 0.0, native.SMOOTH)
+    let sheet_o = v.spring_from("import_sheet_in_o", 0.85, 1.0, native.SMOOTH)
+    v.col("import_sheet", native.Style { flex: 1.0, background: SHEET_BG, move_y: sheet_y, opacity: sheet_o }) { v =>
         sheet_header(mut v, "Import from Spotify")
         v.col("body", native.Style { padding_x: 20.0, gap: 12.0 }) { v =>
             v.text("hint", "Paste a public Spotify playlist, album, or artist link and we'll match the songs on YouTube.", native.Style { font_size: 13.5, color: MUTED, line_height: 19.0 })
@@ -419,7 +444,9 @@ priv fn import_sheet(s: State, mut v: native.View<Msg>) {
 
 pub fn swipe_direction_sheet(s: State, mut v: native.View<Msg>) {
     let cur = s.settings.swipe_direction.clone()
-    v.col("swipe_sheet", native.Style { flex: 1.0, background: SHEET_BG, padding_top: 12.0, padding_bottom: 24.0 }) { v =>
+    let sheet_y = v.spring_from("swipe_sheet_in_y", 18.0, 0.0, native.SMOOTH)
+    let sheet_o = v.spring_from("swipe_sheet_in_o", 0.85, 1.0, native.SMOOTH)
+    v.col("swipe_sheet", native.Style { flex: 1.0, background: SHEET_BG, padding_top: 12.0, padding_bottom: 24.0, move_y: sheet_y, opacity: sheet_o }) { v =>
         v.col("grab", native.Style { align: .Center, padding_bottom: 10.0 }) { v =>
             v.space("bar", native.Style { width: 38.0, height: 4.0, radius: 2.0, background: gray(0.24) })
         }
@@ -436,7 +463,9 @@ pub fn swipe_direction_sheet(s: State, mut v: native.View<Msg>) {
 }
 
 pub fn update_dialog_sheet(s: State, mut v: native.View<Msg>) {
-    v.col("update_sheet", native.Style { flex: 1.0, background: SHEET_BG, padding_x: 22.0, padding_top: 14.0, padding_bottom: 28.0, gap: 12.0 }) { v =>
+    let sheet_y = v.spring_from("update_sheet_in_y", 18.0, 0.0, native.SMOOTH)
+    let sheet_o = v.spring_from("update_sheet_in_o", 0.85, 1.0, native.SMOOTH)
+    v.col("update_sheet", native.Style { flex: 1.0, background: SHEET_BG, padding_x: 22.0, padding_top: 14.0, padding_bottom: 28.0, gap: 12.0, move_y: sheet_y, opacity: sheet_o }) { v =>
         v.col("grab", native.Style { align: .Center, padding_bottom: 6.0 }) { v =>
             v.space("bar", native.Style { width: 38.0, height: 4.0, radius: 2.0, background: gray(0.24) })
         }
@@ -463,7 +492,9 @@ pub fn update_dialog_sheet(s: State, mut v: native.View<Msg>) {
 }
 
 pub fn incoming_invite_sheet(s: State, inv: IncomingRoomInvite, mut v: native.View<Msg>) {
-    v.col("inc_invite_root", native.Style { flex: 1.0, background: SHEET_BG, padding_x: 24.0, padding_top: 14.0, padding_bottom: 28.0, align: .Center, gap: 10.0 }) { v =>
+    let sheet_y = v.spring_from("inc_invite_in_y", 18.0, 0.0, native.SMOOTH)
+    let sheet_o = v.spring_from("inc_invite_in_o", 0.85, 1.0, native.SMOOTH)
+    v.col("inc_invite_root", native.Style { flex: 1.0, background: SHEET_BG, padding_x: 24.0, padding_top: 14.0, padding_bottom: 28.0, align: .Center, gap: 10.0, move_y: sheet_y, opacity: sheet_o }) { v =>
         v.space("bar", native.Style { width: 38.0, height: 4.0, radius: 2.0, background: gray(0.24) })
         v.space("g1", native.Style { height: 8.0 })
         avatar(mut v, "av", inv.sender_avatar.clone(), inv.sender_name.clone(), 60.0)
