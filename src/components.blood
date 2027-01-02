@@ -5,7 +5,9 @@ pub fn track_row(mut v: native.View<Msg>, key: str, index: u64, video: Video, li
 }
 
 pub fn track_row_state(mut v: native.View<Msg>, key: str, index: u64, video: Video, liked: bool, show_like: bool, is_current: bool, is_playing: bool, unavailable: bool, move on_tap: Msg, move on_more: Msg, move on_like: Msg) {
-    v.row(key, native.Style { dir: .Row, align: .Center, padding_left: 18.0, padding_right: 8.0, padding_y: 5.0, opacity: if unavailable { 0.45 } else { 1.0 }, press_opacity: 0.72, press_scale: 0.985, press_background: SURFACE.fade(0.55) }) { v =>
+    let beat = if is_current && is_playing { pulse_wave(v.time()) } else { 0.0 }
+    let row_bg = if is_current { GREEN.fade(0.06 + beat * 0.07) } else if unavailable { native.CLEAR } else { native.CLEAR }
+    v.row(key, native.Style { dir: .Row, align: .Center, radius: 8.0, margin_x: 4.0, padding_left: 14.0, padding_right: 4.0, padding_y: 5.0, background: row_bg, opacity: if unavailable { 0.45 } else { 1.0 }, press_opacity: 0.72, press_scale: 0.985, press_background: SURFACE.fade(0.55) }) { v =>
         v.on_press(on_tap.clone())
         v.col("art_box", native.Style { width: 48.0, height: 48.0, radius: 4.0, overflow: .Hidden }) { v =>
             artwork(mut v, "art", video.art(), 48.0, 4.0)

@@ -13,6 +13,25 @@ pub const ROW_CENTER: native.Style = native.Style { dir: .Row, align: .Center }
 
 pub fn gray(alpha: f32) -> native.Color { WHITE.fade(alpha) }
 
+// Double-beat heart pulse (0..1), tuned to feel like a resting heartbeat.
+pub fn pulse_wave(now: i64) -> f32 {
+    let raw = now % 1150
+    let ms = if raw < 0 { raw + 1150 } else { raw }
+    if ms < 90 { ms.to_f32() / 90.0 }
+    else if ms < 220 { 1.0 - (ms - 90).to_f32() / 130.0 }
+    else if ms < 275 { 0.0 }
+    else if ms < 345 { ((ms - 275).to_f32() / 70.0) * 0.64 }
+    else if ms < 475 { (1.0 - (ms - 345).to_f32() / 130.0) * 0.64 }
+    else { 0.0 }
+}
+
+// Slow breathing wave (0..1) for highlights and ambient glows.
+pub fn breath_wave(now: i64) -> f32 {
+    let raw = now % 3400
+    let ms = if raw < 0 { raw + 3400 } else { raw }
+    if ms < 1700 { ms.to_f32() / 1700.0 } else { (3400 - ms).to_f32() / 1700.0 }
+}
+
 pub fn icon(mut v: native.View<Msg>, key: str, name: str, size: f32, color: native.Color) {
     v.svg(key, native.Svg { width: size, height: size, vb_width: 24.0, vb_height: 24.0, color }, native.Style {}) { v =>
         match name {
@@ -85,6 +104,10 @@ pub fn icon(mut v: native.View<Msg>, key: str, name: str, size: f32, color: nati
             "room" => v.path("p", "M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z", ICON_FILL)
             "add_box" => v.path("p", "M19 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-2 10h-4v4h-2v-4H7v-2h4V7h2v4h4v2z", ICON_FILL)
             "image" => v.path("p", "M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z", ICON_FILL)
+            "moon" => v.path("p", "M12.3 2a1 1 0 0 0-1.2 1v.1A9.8 9.8 0 0 0 3 12a9.9 9.9 0 0 0 9.9 10h.1a9.8 9.8 0 0 0 8.8-5.6 1 1 0 0 0-1.2-1.4 8 8 0 0 1-3.4.7 7.9 7.9 0 0 1-7.9-7.9c0-1.9.7-3.7 1.9-5.1a1 1 0 0 0-.9-2.7z", ICON_FILL)
+            "lyrics" => v.path("p", "M4 6h16v2H4zm0 5h16v2H4zm0 5h10v2H4z", ICON_FILL)
+            "history" => v.path("p", "M13 3a9 9 0 0 0-9 9H1l3.9 3.9L8.8 12H6a7 7 0 1 1 2.1 5l-1.4 1.4A9 9 0 1 0 13 3zm-1 5v5l4.3 2.5.7-1.2-3.5-2V8z", ICON_FILL)
+            "stats" => v.path("p", "M4 20V10h4v10zm6 0V4h4v16zm6 0v-7h4v7z", ICON_FILL)
             "pause_circle" => {
                 v.circle("c", 12.0, 12.0, 10.0, ICON_FILL)
                 v.path("p", "M8 8h2.5v8H8zm5.5 0H16v8h-2.5z", native.Shape { fill: .Solid(BLACK) })
@@ -203,45 +226,70 @@ pub fn blood_drip_banner(mut v: native.View<Msg>, key: str, width: f32, height: 
     let w = if width > 0.0 { width } else { 412.0 }
     let top_cap = if v.env.top > 0.0 { v.env.top * 0.45 } else { 0.0 }
     let dy = v.spring_from("drip_in_${key}", -10.0, 0.0, native.SMOOTH)
-    v.col(key, native.Style { width_pct: 100.0, move_y: dy, opacity: 0.94, overflow: .Hidden }) { v =>
+    let now = v.time()
+    let b = breath_wave(now)
+    let beat = pulse_wave(now)
+    let base_col = native.rgb(0x4D040F).mix(native.rgb(0x690614), b)
+    let wet_col = native.rgb(0xA80B24).mix(native.rgb(0xDD1330), b * 0.55 + beat * 0.30)
+    let gl = 0.40 + b * 0.32 + beat * 0.18
+    let q1 = if now < 0 { (now % 1900) + 1900 } else { now % 1900 }
+    let q2 = if now + 650 < 0 { ((now + 650) % 2300) + 2300 } else { (now + 650) % 2300 }
+    let q3 = if now + 1200 < 0 { ((now + 1200) % 2100) + 2100 } else { (now + 1200) % 2100 }
+    let q4 = if now + 1750 < 0 { ((now + 1750) % 2500) + 2500 } else { (now + 1750) % 2500 }
+    let f1 = q1.to_f32() / 1900.0
+    let f2 = q2.to_f32() / 2300.0
+    let f3 = q3.to_f32() / 2100.0
+    let f4 = q4.to_f32() / 2500.0
+    let sheen_x = 18.0 + ((if now < 0 { 0 } else { now } / 22) % 328).to_f32()
+    v.col(key, native.Style { width_pct: 100.0, move_y: dy, opacity: 0.95, overflow: .Hidden }) { v =>
         if top_cap > 0.0 {
-            v.space("cap", native.Style { width_pct: 100.0, height: top_cap, background: native.rgb(0x9A0A20) })
+            v.space("cap", native.Style { width_pct: 100.0, height: top_cap, background: native.rgb(0x9A0A20).mix(native.rgb(0xBF0D26), b * 0.45) })
         }
         v.svg("svg", native.Svg { width: w, height, vb_width: 360.0, vb_height: 44.0, align: "none", fit: .Meet, color: BLOOD_DEEP }, native.Style { width: w, height }) { v =>
             // Deep venous base pool and full-width edge-to-edge hanging drips
-            v.path("base", "M0 0 H360 V16 C355 24 352 28 347 28 C341 28 339 14 330 14 C320 14 318 32 309 32 C300 32 298 12 284 12 C271 12 269 38 259 38 C249 38 247 13 232 13 C218 13 215 24 206 24 C197 24 194 10 178 10 C163 10 160 41 150 41 C140 41 137 14 120 14 C106 14 104 28 94 28 C84 28 82 11 66 11 C50 11 48 35 38 35 C28 35 26 13 14 13 C7 13 4 23 0 21 Z", native.Shape { fill: .Solid(native.rgb(0x4D040F)) })
+            v.path("base", "M0 0 H360 V16 C355 24 352 28 347 28 C341 28 339 14 330 14 C320 14 318 32 309 32 C300 32 298 12 284 12 C271 12 269 38 259 38 C249 38 247 13 232 13 C218 13 215 24 206 24 C197 24 194 10 178 10 C163 10 160 41 150 41 C140 41 137 14 120 14 C106 14 104 28 94 28 C84 28 82 11 66 11 C50 11 48 35 38 35 C28 35 26 13 14 13 C7 13 4 23 0 21 Z", native.Shape { fill: .Solid(base_col) })
             // Wet arterial crimson main layer
-            v.path("wet", "M0 0 H360 V13 C355 21 352 25 347 25 C342 25 339 11 330 11 C321 11 318 29 309 29 C301 29 298 9 284 9 C272 9 269 35 259 35 C250 35 247 10 232 10 C219 10 215 21 206 21 C198 21 194 7 178 7 C164 7 160 38 150 38 C141 38 137 11 120 11 C107 11 104 25 94 25 C85 25 82 8 66 8 C51 8 48 32 38 32 C29 32 26 10 14 10 C7 10 4 20 0 18 Z", native.Shape { fill: .Solid(native.rgb(0xA80B24)) })
+            v.path("wet", "M0 0 H360 V13 C355 21 352 25 347 25 C342 25 339 11 330 11 C321 11 318 29 309 29 C301 29 298 9 284 9 C272 9 269 35 259 35 C250 35 247 10 232 10 C219 10 215 21 206 21 C198 21 194 7 178 7 C164 7 160 38 150 38 C141 38 137 11 120 11 C107 11 104 25 94 25 C85 25 82 8 66 8 C51 8 48 32 38 32 C29 32 26 10 14 10 C7 10 4 20 0 18 Z", native.Shape { fill: .Solid(wet_col) })
+            // Moving wet glint sliding across the top film
+            v.circle("sheen", sheen_x, 5.0, 7.0, native.Shape { fill: .Solid(WHITE.fade(0.05 + b * 0.04)) })
             // Specular glossy wet highlights along teardrop curves
-            v.path("g0", "M35 17 C34 23 35 27 37 29", native.Shape { fill: .None, stroke: .Solid(BLOOD_GLOSS.fade(0.55)), stroke_width: 1.5, stroke_cap: .Round })
-            v.path("g1", "M91 14 C90 19 91 21 93 22", native.Shape { fill: .None, stroke: .Solid(BLOOD_GLOSS.fade(0.45)), stroke_width: 1.3, stroke_cap: .Round })
-            v.path("g2", "M147 18 C146 28 147 33 149 35", native.Shape { fill: .None, stroke: .Solid(BLOOD_GLOSS.fade(0.62)), stroke_width: 1.6, stroke_cap: .Round })
-            v.path("g3", "M256 17 C255 25 256 30 258 32", native.Shape { fill: .None, stroke: .Solid(BLOOD_GLOSS.fade(0.56)), stroke_width: 1.5, stroke_cap: .Round })
-            v.path("g4", "M306 16 C305 21 306 25 308 26", native.Shape { fill: .None, stroke: .Solid(BLOOD_GLOSS.fade(0.5)), stroke_width: 1.4, stroke_cap: .Round })
-            v.path("g5", "M345 14 C344 18 345 21 346 22", native.Shape { fill: .None, stroke: .Solid(BLOOD_GLOSS.fade(0.48)), stroke_width: 1.3, stroke_cap: .Round })
-            // Detached falling wet droplets
-            v.circle("d0", 38.0, 39.0, 1.5, native.Shape { fill: .Solid(native.rgb(0xC8102E)) })
-            v.circle("d1", 150.0, 42.5, 1.7, native.Shape { fill: .Solid(native.rgb(0xC8102E)) })
-            v.circle("d2", 259.0, 41.5, 1.6, native.Shape { fill: .Solid(native.rgb(0xB80C26)) })
-            v.circle("d3", 309.0, 36.5, 1.3, native.Shape { fill: .Solid(native.rgb(0xC8102E)) })
+            v.path("g0", "M35 17 C34 23 35 27 37 29", native.Shape { fill: .None, stroke: .Solid(BLOOD_GLOSS.fade(gl * 0.82)), stroke_width: 1.5, stroke_cap: .Round })
+            v.path("g1", "M91 14 C90 19 91 21 93 22", native.Shape { fill: .None, stroke: .Solid(BLOOD_GLOSS.fade(gl * 0.68)), stroke_width: 1.3, stroke_cap: .Round })
+            v.path("g2", "M147 18 C146 28 147 33 149 35", native.Shape { fill: .None, stroke: .Solid(BLOOD_GLOSS.fade(gl * 0.95)), stroke_width: 1.6, stroke_cap: .Round })
+            v.path("g3", "M256 17 C255 25 256 30 258 32", native.Shape { fill: .None, stroke: .Solid(BLOOD_GLOSS.fade(gl * 0.86)), stroke_width: 1.5, stroke_cap: .Round })
+            v.path("g4", "M306 16 C305 21 306 25 308 26", native.Shape { fill: .None, stroke: .Solid(BLOOD_GLOSS.fade(gl * 0.76)), stroke_width: 1.4, stroke_cap: .Round })
+            v.path("g5", "M345 14 C344 18 345 21 346 22", native.Shape { fill: .None, stroke: .Solid(BLOOD_GLOSS.fade(gl * 0.72)), stroke_width: 1.3, stroke_cap: .Round })
+            // Detached wet droplets slowly swelling and falling from the drip tips
+            let r0 = 1.9 - f1 * 1.1
+            let r1 = 2.0 - f2 * 1.2
+            let r2 = 1.8 - f3 * 1.0
+            let r3 = 1.6 - f4 * 0.9
+            v.circle("d0", 38.0, 36.0 + f1 * 8.0, if r0 < 0.4 { 0.4 } else { r0 }, native.Shape { fill: .Solid(native.rgb(0xD81331).fade(1.0 - f1 * 0.82)) })
+            v.circle("d1", 150.0, 40.0 + f2 * 5.5, if r1 < 0.4 { 0.4 } else { r1 }, native.Shape { fill: .Solid(native.rgb(0xD81331).fade(1.0 - f2 * 0.82)) })
+            v.circle("d2", 259.0, 39.0 + f3 * 6.5, if r2 < 0.4 { 0.4 } else { r2 }, native.Shape { fill: .Solid(native.rgb(0xC60F2A).fade(1.0 - f3 * 0.82)) })
+            v.circle("d3", 309.0, 35.0 + f4 * 7.0, if r3 < 0.4 { 0.4 } else { r3 }, native.Shape { fill: .Solid(native.rgb(0xD81331).fade(1.0 - f4 * 0.82)) })
         }
     }
 }
 
 pub fn blood_drop_emblem(mut v: native.View<Msg>, key: str, size: f32) {
+    let now = v.time()
+    let beat = pulse_wave(now)
+    let b = breath_wave(now)
+    let core = native.rgb(0xC8102E).mix(native.rgb(0xF82042), beat * 0.65 + b * 0.18)
     v.svg(key, native.Svg { width: size, height: size, vb_width: 48.0, vb_height: 48.0, color: GREEN }, native.Style {}) { v =>
         // Sculpted crimson blood droplet matching the Bloodify app icon
         v.path("outer", "M24 4 C24 4 8.5 20.5 8.5 30.5 C8.5 39.2 15.4 45.5 24 45.5 C32.6 45.5 39.5 39.2 39.5 30.5 C39.5 20.5 24 4 24 4 Z", native.Shape { fill: .Solid(native.rgb(0x6E0717)) })
-        v.path("core", "M24 6.5 C24 6.5 10.8 21.5 10.8 30.2 C10.8 37.6 16.7 43.2 24 43.2 C31.3 43.2 37.2 37.6 37.2 30.2 C37.2 21.5 24 6.5 24 6.5 Z", native.Shape { fill: .Solid(native.rgb(0xC8102E)) })
-        v.path("shine", "M15.8 24 C15.2 29.5 16.5 34.5 19.5 37.5", native.Shape { fill: .None, stroke: .Solid(BLOOD_GLOSS.fade(0.55)), stroke_width: 2.0, stroke_cap: .Round })
+        v.path("core", "M24 6.5 C24 6.5 10.8 21.5 10.8 30.2 C10.8 37.6 16.7 43.2 24 43.2 C31.3 43.2 37.2 37.6 37.2 30.2 C37.2 21.5 24 6.5 24 6.5 Z", native.Shape { fill: .Solid(core) })
+        v.path("shine", "M15.8 24 C15.2 29.5 16.5 34.5 19.5 37.5", native.Shape { fill: .None, stroke: .Solid(BLOOD_GLOSS.fade(0.52 + b * 0.3)), stroke_width: 2.0, stroke_cap: .Round })
         // Micro droplet accent top-right
-        v.circle("micro", 36.2, 12.2, 2.3, native.Shape { fill: .Solid(BLOOD_BRIGHT) })
-        // Luminous 5-bar waveform inside the droplet
-        v.line("w1", 15.8, 28.0, 15.8, 34.0, native.Shape { stroke: .Solid(ON_ACCENT), stroke_width: 2.3, stroke_cap: .Round })
-        v.line("w2", 19.9, 24.5, 19.9, 36.5, native.Shape { stroke: .Solid(ON_ACCENT), stroke_width: 2.4, stroke_cap: .Round })
-        v.line("w3", 24.0, 21.2, 24.0, 38.8, native.Shape { stroke: .Solid(ON_ACCENT), stroke_width: 2.6, stroke_cap: .Round })
-        v.line("w4", 28.1, 25.0, 28.1, 36.0, native.Shape { stroke: .Solid(ON_ACCENT), stroke_width: 2.4, stroke_cap: .Round })
-        v.line("w5", 32.2, 28.4, 32.2, 33.6, native.Shape { stroke: .Solid(ON_ACCENT), stroke_width: 2.3, stroke_cap: .Round })
+        v.circle("micro", 36.2, 12.2, 2.3 + beat * 0.5, native.Shape { fill: .Solid(BLOOD_BRIGHT.fade(0.85 + beat * 0.15)) })
+        // Luminous 5-bar waveform inside the droplet that beats with the app
+        v.line("w1", 15.8, 28.0 + beat * 1.1, 15.8, 34.0 - beat * 1.1, native.Shape { stroke: .Solid(ON_ACCENT), stroke_width: 2.3, stroke_cap: .Round })
+        v.line("w2", 19.9, 24.5 + beat * 1.8, 19.9, 36.5 - beat * 1.8, native.Shape { stroke: .Solid(ON_ACCENT), stroke_width: 2.4, stroke_cap: .Round })
+        v.line("w3", 24.0, 21.2 + beat * 2.4, 24.0, 38.8 - beat * 2.4, native.Shape { stroke: .Solid(ON_ACCENT), stroke_width: 2.6, stroke_cap: .Round })
+        v.line("w4", 28.1, 25.0 + beat * 1.9, 28.1, 36.0 - beat * 1.9, native.Shape { stroke: .Solid(ON_ACCENT), stroke_width: 2.4, stroke_cap: .Round })
+        v.line("w5", 32.2, 28.4 + beat * 1.2, 32.2, 33.6 - beat * 1.2, native.Shape { stroke: .Solid(ON_ACCENT), stroke_width: 2.3, stroke_cap: .Round })
     }
 }
 

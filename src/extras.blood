@@ -1,0 +1,1309 @@
+namespace app
+
+// ==================== Downloads & offline ====================
+
+pub fn State.download_item(s: State, id: str) -> Option<DownloadItem> {
+    for item in s.downloads.items {
+        if item.id == id { return Option<DownloadItem>.Some(item.clone()) }
+    }
+    Option<DownloadItem>.None
+}
+
+pub fn State.is_downloaded(s: State, id: str) -> bool {
+    if s.download_item(id) is .Some(item) { return item.status == "done" }
+    false
+}
+
+pub fn State.is_downloading(s: State, id: str) -> bool {
+    if s.download_item(id) is .Some(item) { return item.status == "downloading" || item.status == "queued" }
+    false
+}
+
+pub fn State.download_path(s: State, id: str) -> str {
+    if s.download_item(id.clone()) is .Some(item) {
+        if item.status == "done" { return item.path.clone() }
+    }
+    ""
+}
+
+pub fn State.downloaded_count(s: State) -> u64 {
+    let n = 0u64
+    for item in s.downloads.items { if item.status == "done" { n += 1 } }
+    n
+}
+
+pub fn State.download_active_count(s: State) -> u64 {
+    let n = 0u64
+    for item in s.downloads.items {
+        if item.status == "done" { continue }
+        if item.status == "failed" || item.status == "cancelled" { continue }
+        n += 1
+    }
+    n
+}
+
+pub fn State.download_size_kb(s: State) -> u64 {
+    let kb = 0u64
+    for item in s.downloads.items {
+        if item.status == "done" { kb += item.size_kb }
+    }
+    kb
+}
+
+pub fn State.download_storage_text(s: State) -> str {
+    let kb = s.download_size_kb()
+    if kb >= 1024 {
+        let mb = kb / 1024
+        let tenth = ((kb % 1024) * 10) / 1024
+        if tenth > 0 { "$mb.${tenth} MB" } else { "$mb MB" }
+    } else {
+        "${kb} KB"
+    }
+}
+
+pub fn State.save_downloads(s: State, mut cmds: native.Cmds<Msg>) {
+    let p = DownloadsPersist { items: s.downloads.items.clone(), offline_mode: s.downloads.offline_mode, wifi_only: s.downloads.wifi_only, auto_download_likes: s.downloads.auto_download_likes, quality: s.downloads.quality.clone() }
+    cmds.save("youtify_downloads_v1", std.json.encode(p))
+}
+
+pub fn start_download(mut s: State, video: Video, mut cmds: native.Cmds<Msg>) {
+    if video.id.len() == 0 { return }
+    let found = -1i64
+    for i in 0..s.downloads.items.len() {
+        if s.downloads.items[i].id == video.id { found = i.to_i64() }
+    }
+    if found >= 0 {
+        let idx = found.to_u64()
+        let st = s.downloads.items[idx].status.clone()
+        if st == "done" { s.notify("Already downloaded"); return }
+        if st == "downloading" || st == "queued" { s.notify("Download already in progress"); return }
+        s.downloads.items[idx].video = video.clone()
+        s.downloads.items[idx].status = "queued"
+        s.downloads.items[idx].progress = 0.0
+        s.downloads.items[idx].error = ""
+        s.downloads.items[idx].path = ""
+        s.downloads.items[idx].size_kb = 0
+        s.downloads.items[idx].quality = s.downloads.quality.clone()
+    } else {
+        s.downloads.items.push(DownloadItem {
+            id: video.id.clone(),
+            video: video.clone(),
+            status: "queued",
+            progress: 0.0,
+            quality: s.downloads.quality.clone()
+        })
+    }
+    let args = "[${native.quoted(video.id)},${native.quoted(video.direct_audio())},${native.quoted(video.title)},${native.quoted(video.artist)},${native.quoted(video.art())},${parse_duration(video.duration)},${native.quoted(s.downloads.quality.clone())},${s.downloads.wifi_only}]"
+    cmds.call("downloads", "start", args)
+    s.notify("Downloading \"${video.title}\"")
+    s.save_downloads(mut cmds)
+    cmds.haptic(.Light)
+}
+
+pub fn cancel_download(mut s: State, id: str, mut cmds: native.Cmds<Msg>) {
+    for i in 0..s.downloads.items.len() {
+        if s.downloads.items[i].id == id {
+            if s.downloads.items[i].status == "downloading" || s.downloads.items[i].status == "queued" {
+                s.downloads.items[i].status = "failed"
+                s.downloads.items[i].error = "Cancelled"
+                s.downloads.items[i].progress = 0.0
+                cmds.call("downloads", "cancel", "[${native.quoted(id)}]")
+                s.notify("Download cancelled")
+                s.save_downloads(mut cmds)
+            }
+            return
+        }
+    }
+}
+
+pub fn delete_download(mut s: State, id: str, mut cmds: native.Cmds<Msg>) {
+    let out: Vec<DownloadItem> = []
+    let removed = false
+    let path = ""
+    let found = -1i64
+    for i in 0..s.downloads.items.len() {
+        if s.downloads.items[i].id == id {
+            removed = true
+            found = i.to_i64()
+            path = s.downloads.items[i].path.clone()
+        } else {
+            out.push(s.downloads.items[i].clone())
+        }
+    }
+    if removed {
+        let status = s.downloads.items[found.to_u64()].status.clone()
+        s.downloads.items = move out
+        cmds.call("downloads", "delete", "[${native.quoted(id)},${native.quoted(path)}]")
+        if status == "done" { s.notify("Download removed") }
+        s.save_downloads(mut cmds)
+    }
+}
+
+pub fn delete_all_downloads(mut s: State, mut cmds: native.Cmds<Msg>) {
+    if s.downloads.items.len() == 0 { s.notify("No downloads to clear"); return }
+    for item in s.downloads.items {
+        cmds.call("downloads", "delete", "[${native.quoted(item.id.clone())},${native.quoted(item.path.clone())}]")
+    }
+    s.downloads.items = []
+    s.notify("All downloads removed")
+    s.save_downloads(mut cmds)
+}
+
+pub fn delete_all_downloads_confirmed(mut s: State, mut cmds: native.Cmds<Msg>) {
+    delete_all_downloads(mut s, mut cmds)
+}
+
+pub fn retry_download(mut s: State, id: str, mut cmds: native.Cmds<Msg>) {
+    if s.download_item(id.clone()) is .Some(item) {
+        if item.status == "done" || item.status == "downloading" || item.status == "queued" { return }
+        start_download(mut s, item.video.clone(), mut cmds)
+    }
+}
+
+pub fn play_downloaded(mut s: State, id: str, mut cmds: native.Cmds<Msg>) {
+    let list: Vec<Video> = []
+    let start = 0u64
+    for item in s.downloads.items {
+        if item.status == "done" {
+            if item.id == id { start = list.len() }
+            list.push(item.video.clone())
+        }
+    }
+    if list.len() == 0 { s.notify("Nothing downloaded yet"); return }
+    s.play_list(list, start, "Downloads", mut cmds)
+}
+
+pub fn play_all_downloads(mut s: State, shuffle: bool, mut cmds: native.Cmds<Msg>) {
+    let list: Vec<Video> = []
+    for item in s.downloads.items {
+        if item.status == "done" { list.push(item.video.clone()) }
+    }
+    if list.len() == 0 { s.notify("Nothing downloaded yet"); return }
+    if shuffle {
+        let n = list.len()
+        let out = list.clone()
+        let seed = cmds.time().to_u64() + 17
+        let i = n - 1
+        while i > 0 {
+            seed = (seed * 1664525 + 1013904223) % 4294967296
+            let j = (seed / 65536) % (i + 1)
+            let tmp = out[i].clone()
+            out[i] = out[j].clone()
+            out[j] = tmp
+            i -= 1
+        }
+        s.play_list(out, 0, "Downloads", mut cmds)
+        s.player.shuffle_mode = "shuffle"
+        s.player.shuffle = true
+    } else {
+        s.play_list(list, 0, "Downloads", mut cmds)
+    }
+}
+
+pub fn download_collection(mut s: State, mut cmds: native.Cmds<Msg>) {
+    let tracks = s.coll.tracks.clone()
+    if tracks.len() == 0 { s.notify("Nothing to download"); return }
+    for track in tracks {
+        if !s.is_downloaded(track.id.clone()) && !s.is_downloading(track.id.clone()) {
+            start_download(mut s, track, mut cmds)
+        }
+    }
+    close_sheet(mut s)
+    s.notify("Downloading ${s.download_active_count()} songs")
+}
+
+pub fn download_favorites(mut s: State, mut cmds: native.Cmds<Msg>) {
+    let tracks = s.favorites.clone()
+    if tracks.len() == 0 { s.notify("Like some songs first"); return }
+    for track in tracks {
+        if !s.is_downloaded(track.id.clone()) && !s.is_downloading(track.id.clone()) {
+            start_download(mut s, track, mut cmds)
+        }
+    }
+    s.notify("Downloading ${s.download_active_count()} liked songs")
+}
+
+pub fn apply_download_event(mut s: State, body: str, mut cmds: native.Cmds<Msg>) {
+    if body.len() == 0 { return }
+    let ev = std.json.decode<DownloadEventPayload>(body) catch { _ => return }
+    if ev.id.len() == 0 { return }
+    for i in 0..s.downloads.items.len() {
+        if s.downloads.items[i].id == ev.id {
+            let prev = s.downloads.items[i].status.clone()
+            let next_status = if ev.status == "cancelled" { "failed" } else { ev.status.clone() }
+            if next_status.len() > 0 { s.downloads.items[i].status = next_status.clone() }
+            let p = if ev.progress < 0.0 { 0.0 } else if ev.progress > 1.0 { 1.0 } else { ev.progress }
+            if next_status == "downloading" { s.downloads.items[i].progress = p }
+            else if next_status == "done" { s.downloads.items[i].progress = 1.0 }
+            else if next_status == "failed" || next_status == "queued" { s.downloads.items[i].progress = 0.0 }
+            if ev.path.len() > 0 { s.downloads.items[i].path = ev.path.clone() }
+            if ev.size_kb > 0 { s.downloads.items[i].size_kb = ev.size_kb }
+            let err = if ev.error.len() > 0 { ev.error.clone() } else if ev.status == "cancelled" { "Cancelled" } else { "" }
+            s.downloads.items[i].error = err
+            if next_status == "done" && prev != "done" {
+                let title = s.downloads.items[i].video.title.clone()
+                s.notify("Downloaded \"$title\"")
+                cmds.haptic(.Success)
+                s.save_downloads(mut cmds)
+            } else if next_status == "failed" && prev != "failed" {
+                s.notify("Download failed")
+                s.save_downloads(mut cmds)
+            } else if next_status == "downloading" && prev != "downloading" {
+                s.save_downloads(mut cmds)
+            }
+            return
+        }
+    }
+}
+
+pub fn set_offline_mode(mut s: State, on: bool, mut cmds: native.Cmds<Msg>) {
+    s.downloads.offline_mode = on
+    if on {
+        if s.player.current() is .Some(video) {
+            if video.direct_audio().len() == 0 && s.download_path(video.id.clone()).len() == 0 {
+                s.player.playing = false
+                cmds.call("audio", "pause", "[]")
+                s.player.error = "Offline mode is on. Only downloaded songs can play."
+            }
+        }
+        s.notify("Offline mode on")
+    } else {
+        if s.player.error == "Offline mode is on. Only downloaded songs can play." { s.player.error = "" }
+        s.notify("Offline mode off")
+    }
+    s.save_downloads(mut cmds)
+    s.save_player(mut cmds)
+}
+
+pub fn set_download_quality(mut s: State, quality: str, mut cmds: native.Cmds<Msg>) {
+    s.downloads.quality = quality.clone()
+    close_sheet(mut s)
+    s.notify("Download quality: ${s.quality_label()}")
+    s.save_downloads(mut cmds)
+}
+
+pub fn toggle_download_wifi(mut s: State, mut cmds: native.Cmds<Msg>) {
+    s.downloads.wifi_only = !s.downloads.wifi_only
+    s.notify(if s.downloads.wifi_only { "Downloads over Wi-Fi only" } else { "Downloads over any network" })
+    s.save_downloads(mut cmds)
+}
+
+pub fn toggle_auto_download_likes(mut s: State, mut cmds: native.Cmds<Msg>) {
+    s.downloads.auto_download_likes = !s.downloads.auto_download_likes
+    s.notify(if s.downloads.auto_download_likes { "New liked songs download automatically" } else { "Auto-download liked songs off" })
+    s.save_downloads(mut cmds)
+}
+
+pub fn quality_name(q: str) -> str {
+    if q == "low" { "Low" } else if q == "medium" { "Standard" } else { "High" }
+}
+
+pub fn downloads_screen(s: State, mut v: native.View<Msg>) {
+    let top = v.env.top
+    let bottom = v.env.bottom
+    let done = s.downloaded_count()
+    let active = s.download_active_count()
+    v.col("dl_root", native.Style { flex: 1.0, background: BLACK, padding_top: top }) { v =>
+        v.row("dl_head", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_left: 8.0, padding_right: 14.0, height: 54.0 }) { v =>
+            v.col("back", native.Style { width: 42.0, height: 42.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+                v.on_press(.CloseDownloads)
+                icon(mut v, "i", "arrow_back", 24.0, WHITE)
+            }
+            v.col("meta", native.Style { flex: 1.0, gap: 1.0 }) { v =>
+                v.text("t", "Downloads", native.Style { font_size: 21.0, weight: .Heavy, color: WHITE })
+                v.text("s", "${plural(done, "song", "songs")} · ${s.download_storage_text()}", native.Style { font_size: 11.5, color: MUTED })
+            }
+            if s.downloads.items.len() > 0 {
+                v.col("dl_clear", native.Style { padding_x: 12.0, padding_y: 7.0, radius: 15.0, background: FIELD_BG, press_opacity: 0.7 }) { v =>
+                    v.on_press(.AskDeleteAllDownloads)
+                    v.text("l", "Clear all", native.Style { font_size: 12.0, weight: .Bold, color: RED })
+                }
+            }
+        }
+        v.row("dl_controls", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_x: 16.0, padding_y: 10.0 }) { v =>
+            v.col("offline_wrap", native.Style { flex: 1.0 }) { v =>
+                v.row("dl_offline", native.Style { dir: .Row, align: .Center, gap: 10.0, height: 46.0, radius: 9.0, background: if s.downloads.offline_mode { GREEN.fade(0.25) } else { SURFACE }, border_width: 1.0, border_color: if s.downloads.offline_mode { GREEN } else { SEP }, padding_x: 12.0, press_opacity: 0.75 }) { v =>
+                    v.on_press(.ToggleOfflineMode)
+                    icon(mut v, "i", "download", 20.0, if s.downloads.offline_mode { BLOOD_BRIGHT } else { MUTED })
+                    v.col("m", native.Style { flex: 1.0, gap: 1.0 }) { v =>
+                        v.text("t", "Offline mode", native.Style { font_size: 13.0, weight: .Bold, color: if s.downloads.offline_mode { BLOOD_BRIGHT } else { WHITE } })
+                        v.text("s", if s.downloads.offline_mode { "Downloaded songs only" } else { "Streaming allowed" }, native.Style { font_size: 10.5, color: MUTED })
+                    }
+                    icon(mut v, "c", if s.downloads.offline_mode { "check_circle" } else { "circle" }, 20.0, if s.downloads.offline_mode { BLOOD_BRIGHT } else { MUTED })
+                }
+            }
+            v.col("quality_wrap", native.Style { flex: 1.0 }) { v =>
+                v.row("dl_quality", native.Style { dir: .Row, align: .Center, gap: 8.0, height: 46.0, radius: 9.0, background: SURFACE, border_width: 1.0, border_color: SEP, padding_x: 12.0, press_opacity: 0.75 }) { v =>
+                    v.on_press(.OpenDownloadQuality)
+                    icon(mut v, "i", "equalizer", 19.0, MUTED)
+                    v.col("m", native.Style { flex: 1.0, gap: 1.0 }) { v =>
+                        v.text("t", "Quality", native.Style { font_size: 13.0, weight: .Bold, color: WHITE })
+                        v.text("s", s.quality_label(), native.Style { font_size: 10.5, color: MUTED })
+                    }
+                }
+            }
+        }
+        v.row("dl_prefs", native.Style { dir: .Row, align: .Center, gap: 8.0, padding_x: 16.0, padding_bottom: 8.0 }) { v =>
+            v.row("dl_wifi", native.Style { flex: 1.0, dir: .Row, align: .Center, gap: 7.0, height: 36.0, radius: 18.0, background: if s.downloads.wifi_only { GREEN.fade(0.18) } else { SURFACE }, border_width: 1.0, border_color: if s.downloads.wifi_only { GREEN } else { SEP }, padding_x: 11.0, press_opacity: 0.75 }) { v =>
+                v.on_press(.ToggleDownloadWifi)
+                icon(mut v, "i", if s.downloads.wifi_only { "check_circle" } else { "circle" }, 16.0, if s.downloads.wifi_only { GREEN } else { MUTED })
+                v.text("l", "Wi-Fi only", native.Style { font_size: 12.0, weight: .Bold, color: if s.downloads.wifi_only { GREEN } else { WHITE } })
+            }
+            v.row("dl_auto", native.Style { flex: 1.0, dir: .Row, align: .Center, gap: 7.0, height: 36.0, radius: 18.0, background: if s.downloads.auto_download_likes { GREEN.fade(0.18) } else { SURFACE }, border_width: 1.0, border_color: if s.downloads.auto_download_likes { GREEN } else { SEP }, padding_x: 11.0, press_opacity: 0.75 }) { v =>
+                v.on_press(.ToggleAutoDownloadLikes)
+                icon(mut v, "i", if s.downloads.auto_download_likes { "check_circle" } else { "circle" }, 16.0, if s.downloads.auto_download_likes { GREEN } else { MUTED })
+                v.text("l", "Auto like", native.Style { font_size: 12.0, weight: .Bold, color: if s.downloads.auto_download_likes { GREEN } else { WHITE } })
+            }
+        }
+        if done > 0 {
+            v.row("dl_actions", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_x: 16.0, padding_bottom: 8.0 }) { v =>
+                v.col("play_all_wrap", native.Style { flex: 1.0 }) { v =>
+                    v.row("dl_play_all", native.Style { dir: .Row, align: .Center, justify: .Center, gap: 7.0, height: 38.0, radius: 19.0, background: GREEN, press_opacity: 0.8 }) { v =>
+                        v.on_press(.PlayAllDownloads)
+                        icon(mut v, "i", "play", 18.0, ON_ACCENT)
+                        v.text("l", "Play downloads", native.Style { font_size: 13.0, weight: .Bold, color: ON_ACCENT })
+                    }
+                }
+                v.col("shuffle_all_wrap", native.Style { flex: 1.0 }) { v =>
+                    v.row("dl_shuffle_all", native.Style { dir: .Row, align: .Center, justify: .Center, gap: 7.0, height: 38.0, radius: 19.0, background: SURFACE, border_width: 1.0, border_color: SEP, press_opacity: 0.8 }) { v =>
+                        v.on_press(.ShuffleDownloads)
+                        icon(mut v, "i", "shuffle", 17.0, WHITE)
+                        v.text("l", "Shuffle", native.Style { font_size: 13.0, weight: .Bold, color: WHITE })
+                    }
+                }
+            }
+        }
+        v.row("dl_filters", native.Style { dir: .Row, align: .Center, gap: 8.0, padding_x: 16.0, padding_bottom: 8.0 }) { v =>
+            pill(mut v, "f_all", "All ${s.downloads.items.len()}", s.downloads.filter == "all", .DownloadsFilter("all"))
+            pill(mut v, "f_done", "Downloaded $done", s.downloads.filter == "done", .DownloadsFilter("done"))
+            pill(mut v, "f_active", "In progress $active", s.downloads.filter == "active", .DownloadsFilter("active"))
+        }
+        v.scroll("dl_scroll", native.Style { flex: 1.0, padding_bottom: bottom + 24.0 }) { v =>
+            v.col("dl_list", native.Style { padding_left: 12.0, padding_right: 12.0, gap: 4.0 }) { v =>
+                let shown = 0u64
+                for item in s.downloads.items {
+                    let status = item.status.clone()
+                    let is_active = status == "downloading" || status == "queued"
+                    let is_done = status == "done"
+                    let pass = s.downloads.filter == "all"
+                        || (s.downloads.filter == "done" && is_done)
+                        || (s.downloads.filter == "active" && (is_active || (!is_done && status != "cancelled")))
+                    if pass {
+                        shown += 1
+                        download_row(s, item, mut v)
+                    }
+                }
+                if shown == 0 {
+                    v.col("dl_empty", native.Style { padding: 26.0, align: .Center, gap: 8.0 }) { v =>
+                        icon(mut v, "i", "download", 42.0, SEP)
+                        v.text("t", if s.downloads.items.len() == 0 { "No downloads yet" } else { "Nothing in this filter" }, native.Style { font_size: 15.0, weight: .Bold, color: WHITE })
+                        v.text("s", "Tap the menu on any song and choose Download to listen offline.", native.Style { font_size: 12.5, color: MUTED, text_align: .Center, line_height: 18.0 })
+                        if s.favorites.len() > 0 && s.downloads.items.len() == 0 {
+                            v.col("dl_liked_wrap", native.Style { padding_top: 8.0 }) { v =>
+                                v.col("dl_liked_btn", native.Style { padding_x: 16.0, padding_y: 10.0, radius: 20.0, background: GREEN, press_opacity: 0.8 }) { v =>
+                                    v.on_press(.DownloadFavorites)
+                                    v.text("l", "Download liked songs", native.Style { font_size: 13.0, weight: .Bold, color: ON_ACCENT })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        toast_overlay(s, bottom + 16.0, mut v)
+    }
+}
+
+priv fn download_row(s: State, item: DownloadItem, mut v: native.View<Msg>) {
+    let id = item.id.clone()
+    let video = item.video.clone()
+    let status = item.status.clone()
+    let is_done = status == "done"
+    let is_active = status == "downloading" || status == "queued"
+    let is_queued = status == "queued"
+    let now = v.time()
+    let beat = if is_active && !is_queued { pulse_wave(now) } else { 0.0 }
+    let breath = breath_wave(now)
+    let sub = if is_done {
+        "Downloaded · ${quality_name(item.quality)} · ${if item.size_kb > 0 { "${item.size_kb} KB" } else { "Offline" }}"
+    } else if status == "downloading" {
+        let pct = (item.progress * 100.0).to_u64()
+        "Downloading · $pct%"
+    } else if is_queued {
+        "Waiting to download…"
+    } else if item.error.len() > 0 {
+        "Failed · ${item.error}"
+    } else {
+        "Not downloaded"
+    }
+    v.col("dl_wrap_$id", native.Style { radius: 10.0, background: CARD_BG, border_width: 1.0, border_color: if is_active && !is_queued { BLOOD_DEEP.mix(BLOOD_BRIGHT, beat * 0.65) } else if is_done { SEP } else { SEP.fade(0.65) }, padding: 8.0, gap: 6.0 }) { v =>
+        v.row("dl_$id", native.Style { dir: .Row, align: .Center, gap: 10.0, press_opacity: 0.75 }) { v =>
+            if is_done { v.on_press(.PlayDownloaded(id.clone())) }
+            v.col("art_box", native.Style { width: 48.0, height: 48.0, radius: 6.0, overflow: .Hidden }) { v =>
+                artwork(mut v, "art", video.art(), 48.0, 6.0)
+                if is_done {
+                    v.col("badge", native.Style { position: .Absolute, right: 2.0, bottom: 2.0, width: 18.0, height: 18.0, radius: 9.0, background: GREEN, align: .Center, justify: .Center }) { v =>
+                        icon(mut v, "i", "check", 12.0, ON_ACCENT)
+                    }
+                }
+            }
+            v.col("meta", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                v.lines("t", video.title.clone(), 1, native.Style { font_size: 13.5, weight: .Bold, color: WHITE })
+                v.lines("a", video.artist.clone(), 1, native.Style { font_size: 11.5, color: MUTED })
+                v.text("s", sub, native.Style { font_size: 10.5, color: if is_done { GREEN } else if status == "failed" { RED } else if is_active && !is_queued { BLOOD_BRIGHT.mix(BLOOD_GLOSS, beat) } else { MUTED } })
+            }
+            if is_active {
+                v.col("act", native.Style { width: 38.0, height: 38.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+                    v.on_press(.CancelDownload(id.clone()))
+                    icon(mut v, "i", "close", 18.0, MUTED)
+                }
+            } else if is_done {
+                v.col("act", native.Style { width: 38.0, height: 38.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+                    v.on_press(.DeleteDownload(id.clone()))
+                    icon(mut v, "i", "delete", 19.0, MUTED)
+                }
+            } else {
+                v.row("act", native.Style { dir: .Row, align: .Center, gap: 6.0 }) { v =>
+                    v.col("retry", native.Style { padding_x: 9.0, height: 32.0, radius: 16.0, background: FIELD_BG, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+                        v.on_press(.RetryDownload(id.clone()))
+                        v.text("l", "Retry", native.Style { font_size: 11.0, weight: .Bold, color: GREEN })
+                    }
+                    v.col("remove", native.Style { width: 32.0, height: 32.0, align: .Center, justify: .Center, press_opacity: 0.55 }) { v =>
+                        v.on_press(.DeleteDownload(id.clone()))
+                        icon(mut v, "i", "close", 16.0, MUTED)
+                    }
+                }
+            }
+        }
+        if is_active && !is_queued {
+            let w = if item.progress < 0.0 { 0.0 } else if item.progress > 1.0 { 100.0 } else { item.progress * 100.0 }
+            let glow = BLOOD_BRIGHT.mix(BLOOD_GLOSS, breath)
+            v.row("prog", native.Style { dir: .Row, height: 4.0, radius: 2.0, background: BLOOD_CLOT, overflow: .Hidden }) { v =>
+                if w > 0.0 { v.space("fill", native.Style { width_pct: w, height: 4.0, background: glow, gradient_to: BLOOD_DEEP, gradient_angle: 0.0 }) }
+            }
+        }
+    }
+}
+
+priv fn quality_row(label: str, sub: str, quality: str, current: str, mut v: native.View<Msg>) {
+    let active = quality == current
+    v.row("dq_${quality}", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_x: 20.0, padding_y: 13.0, press_opacity: 0.6 }) { v =>
+        v.on_press(.SetDownloadQuality(quality.clone()))
+        v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+            v.text("t", label.clone(), native.Style { font_size: 15.0, weight: if active { .Bold } else { .Medium }, color: if active { GREEN } else { WHITE } })
+            v.text("s", sub.clone(), native.Style { font_size: 11.5, color: MUTED })
+        }
+        if active { icon(mut v, "c", "check_circle", 20.0, GREEN) }
+    }
+}
+
+pub fn download_quality_sheet(s: State, mut v: native.View<Msg>) {
+    let cur = s.downloads.quality.clone()
+    v.col("dl_quality_sheet", native.Style { flex: 1.0, background: SHEET_BG, padding_top: 12.0, padding_bottom: 24.0 }) { v =>
+        v.col("grab", native.Style { align: .Center, padding_bottom: 10.0 }) { v =>
+            v.space("bar", native.Style { width: 38.0, height: 4.0, radius: 2.0, background: gray(0.24) })
+        }
+        v.text("title", "Download quality", native.Style { font_size: 18.0, weight: .Heavy, color: WHITE, padding_x: 20.0, padding_bottom: 4.0 })
+        v.text("hint", "Higher quality uses more storage.", native.Style { font_size: 12.0, color: MUTED, padding_x: 20.0, padding_bottom: 8.0 })
+        quality_row("Low", "96 kbps · smallest files", "low", cur.clone(), mut v)
+        quality_row("Standard", "160 kbps · balanced", "medium", cur.clone(), mut v)
+        quality_row("High", "320 kbps · best quality", "high", cur, mut v)
+    }
+}
+
+// ==================== Sleep timer ====================
+
+pub fn set_sleep_timer(mut s: State, minutes: u64, mut cmds: native.Cmds<Msg>) {
+    if minutes == 0 {
+        s.player.sleep_mode = ""
+        s.player.sleep_remaining = 0
+        s.player.sleep_total = 0
+        s.notify("Sleep timer off")
+    } else {
+        s.player.sleep_mode = "timer"
+        s.player.sleep_remaining = minutes * 60
+        s.player.sleep_total = minutes * 60
+        let m = minutes
+        s.notify("Sleep timer set for $m minutes")
+    }
+    close_sheet(mut s)
+    s.save_player(mut cmds)
+}
+
+pub fn set_sleep_end_of_track(mut s: State, mut cmds: native.Cmds<Msg>) {
+    s.player.sleep_mode = "song"
+    s.player.sleep_remaining = 0
+    s.player.sleep_total = 0
+    s.notify("Sleep timer: end of track")
+    close_sheet(mut s)
+    s.save_player(mut cmds)
+}
+
+pub fn sleep_tick(mut s: State, mut cmds: native.Cmds<Msg>) {
+    if s.player.sleep_mode != "timer" || s.player.sleep_remaining == 0 { return }
+    s.player.sleep_remaining -= 1
+    if s.player.sleep_remaining == 0 {
+        s.player.sleep_mode = ""
+        s.player.sleep_total = 0
+        s.player.playing = false
+        s.player.loading = false
+        cmds.call("audio", "pause", "[]")
+        s.notify("Sleep timer ended")
+        s.save_player(mut cmds)
+    }
+}
+
+priv fn sleep_option(label: str, minutes: u64, active: bool, mut v: native.View<Msg>) {
+    let key = if minutes == 0 { "sleep_off" } else { "sleep_${minutes}" }
+    v.row(key, native.Style { dir: .Row, align: .Center, gap: 10.0, padding_x: 20.0, padding_y: 13.0, press_opacity: 0.6 }) { v =>
+        v.on_press(.SetSleepTimer(minutes))
+        v.text("l", label.clone(), native.Style { flex: 1.0, font_size: 15.0, weight: if active { .Bold } else { .Medium }, color: if active { GREEN } else { WHITE } })
+        if active { icon(mut v, "c", "check_circle", 20.0, GREEN) }
+    }
+}
+
+pub fn sleep_sheet(s: State, mut v: native.View<Msg>) {
+    let timer_active = s.player.sleep_mode == "timer"
+    let song_active = s.player.sleep_mode == "song"
+    v.col("sleep_sheet_root", native.Style { flex: 1.0, background: SHEET_BG, padding_top: 12.0, padding_bottom: 24.0 }) { v =>
+        v.col("grab", native.Style { align: .Center, padding_bottom: 10.0 }) { v =>
+            v.space("bar", native.Style { width: 38.0, height: 4.0, radius: 2.0, background: gray(0.24) })
+        }
+        v.row("head", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_x: 20.0, padding_bottom: 6.0 }) { v =>
+            icon(mut v, "i", "moon", 22.0, GREEN)
+            v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                v.text("t", "Sleep timer", native.Style { font_size: 18.0, weight: .Heavy, color: WHITE })
+                let sub = if timer_active {
+                    let m = (s.player.sleep_remaining + 59) / 60
+                    "Pausing in ~$m min"
+                } else if song_active {
+                    "Pauses after this track"
+                } else {
+                    "Pause playback after a while"
+                }
+                v.text("s", sub, native.Style { font_size: 12.0, color: MUTED })
+            }
+        }
+        sleep_option("Off", 0, s.player.sleep_mode.len() == 0, mut v)
+        sleep_option("5 minutes", 5, timer_active && s.player.sleep_total == 300, mut v)
+        sleep_option("15 minutes", 15, timer_active && s.player.sleep_total == 900, mut v)
+        sleep_option("30 minutes", 30, timer_active && s.player.sleep_total == 1800, mut v)
+        sleep_option("45 minutes", 45, timer_active && s.player.sleep_total == 2700, mut v)
+        sleep_option("60 minutes", 60, timer_active && s.player.sleep_total == 3600, mut v)
+        v.row("sleep_song", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_x: 20.0, padding_y: 13.0, press_opacity: 0.6 }) { v =>
+            v.on_press(.SetSleepEndOfTrack)
+            v.text("l", "End of current track", native.Style { flex: 1.0, font_size: 15.0, weight: if song_active { .Bold } else { .Medium }, color: if song_active { GREEN } else { WHITE } })
+            if song_active { icon(mut v, "c", "check_circle", 20.0, GREEN) }
+        }
+    }
+}
+
+// ==================== Speed & equalizer ====================
+
+pub fn speed_label(sp: f32) -> str {
+    if sp == 0.5 { "0.5x" }
+    else if sp == 0.75 { "0.75x" }
+    else if sp == 1.0 { "1x" }
+    else if sp == 1.25 { "1.25x" }
+    else if sp == 1.5 { "1.5x" }
+    else if sp == 2.0 { "2x" }
+    else { "1x" }
+}
+
+pub fn set_playback_speed(mut s: State, sp: f32, mut cmds: native.Cmds<Msg>) {
+    s.player.speed = sp
+    let args = "[$sp]"
+    cmds.call("audio", "speed", args)
+    s.notify("Playback speed ${speed_label(sp)}")
+    s.save_player(mut cmds)
+}
+
+pub fn set_eq_preset(mut s: State, preset: str, mut cmds: native.Cmds<Msg>) {
+    s.player.eq_preset = preset.clone()
+    s.player.eq_enabled = preset != "Off"
+    let bass = if preset == "Bass" { 70u64 } else if preset == "Vocal" { 20u64 } else { 0u64 }
+    s.player.bass_boost = bass
+    cmds.call("audio", "equalizer", "[${native.quoted(preset.clone())}]")
+    cmds.call("audio", "bass", "[$bass]")
+    if preset == "Off" { s.notify("Equalizer off") } else { s.notify("${preset} equalizer") }
+    s.save_player(mut cmds)
+}
+
+pub fn audio_fx_sheet(s: State, mut v: native.View<Msg>) {
+    let speeds: Vec<(str, f32)> = [("0.5x", 0.5), ("0.75x", 0.75), ("1x", 1.0), ("1.25x", 1.25), ("1.5x", 1.5), ("2x", 2.0)]
+    let presets: Vec<str> = ["Off", "Flat", "Bass", "Vocal", "Treble"]
+    v.scroll("fx_scroll", native.Style { flex: 1.0, background: SHEET_BG, padding_bottom: 28.0 }) { v =>
+        v.col("fx_root", native.Style { padding_top: 12.0, gap: 10.0 }) { v =>
+            v.col("grab", native.Style { align: .Center, padding_bottom: 2.0 }) { v =>
+                v.space("bar", native.Style { width: 38.0, height: 4.0, radius: 2.0, background: gray(0.24) })
+            }
+            v.row("fx_head", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_x: 20.0 }) { v =>
+                icon(mut v, "i", "equalizer", 22.0, GREEN)
+                v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                    v.text("t", "Speed & equalizer", native.Style { font_size: 18.0, weight: .Heavy, color: WHITE })
+                    v.text("s", "${speed_label(s.player.speed)} · ${s.player.eq_preset.clone()} EQ", native.Style { font_size: 12.0, color: MUTED })
+                }
+                v.col("x", native.Style { width: 34.0, height: 34.0, align: .Center, justify: .Center, press_opacity: 0.5 }) { v =>
+                    v.on_press(.CloseSheet)
+                    icon(mut v, "i", "close", 20.0, MUTED)
+                }
+            }
+            v.text("sec1", "Playback speed", native.Style { font_size: 12.0, weight: .Bold, color: MUTED, padding_x: 20.0, padding_top: 8.0 })
+            v.row("speed_row", native.Style { dir: .Row, align: .Center, gap: 7.0, padding_x: 16.0 }) { v =>
+                for pair in speeds {
+                    let label = pair.0.clone()
+                    let val = pair.1
+                    let active = s.player.speed == val
+                    v.col("sp_${label}", native.Style { flex: 1.0, height: 40.0, radius: 20.0, align: .Center, justify: .Center, background: if active { GREEN } else { SURFACE }, border_width: 1.0, border_color: if active { GREEN } else { SEP }, press_opacity: 0.75 }) { v =>
+                        v.on_press(.SetSpeed(val))
+                        v.text("l", label.clone(), native.Style { font_size: 12.0, weight: .Bold, color: if active { ON_ACCENT } else { WHITE } })
+                    }
+                }
+            }
+            v.text("sec2", "Equalizer", native.Style { font_size: 12.0, weight: .Bold, color: MUTED, padding_x: 20.0, padding_top: 10.0 })
+            v.col("eq_list", native.Style { padding_x: 12.0, gap: 4.0 }) { v =>
+                for p in presets {
+                    let name = p.clone()
+                    let active = s.player.eq_preset == p
+                    v.row("eq_${p}", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_x: 8.0, padding_y: 11.0, radius: 8.0, background: if active { GREEN.fade(0.18) } else { native.CLEAR }, press_opacity: 0.65 }) { v =>
+                        v.on_press(.SetEqPreset(p.clone()))
+                        icon(mut v, "i", if p == "Off" { "close" } else { "equalizer" }, 19.0, if active { BLOOD_BRIGHT } else { MUTED })
+                        v.col("m", native.Style { flex: 1.0, gap: 1.0 }) { v =>
+                            v.text("t", p.clone(), native.Style { font_size: 14.0, weight: if active { .Bold } else { .Medium }, color: if active { BLOOD_BRIGHT } else { WHITE } })
+                            let sub = if p == "Off" { "Disable effects" } else if p == "Flat" { "Balanced response" } else if p == "Bass" { "Deep low end + bass boost" } else if p == "Vocal" { "Clear mids for voices" } else { "Bright highs" }
+                            v.text("s", sub, native.Style { font_size: 11.0, color: MUTED })
+                        }
+                        if active { icon(mut v, "c", "check_circle", 20.0, GREEN) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ==================== Lyrics ====================
+
+pub fn State.cached_lyrics(s: State, id: str) -> Option<LyricsCacheEntry> {
+    for e in s.lyrics_cache {
+        if e.video_id == id { return Option<LyricsCacheEntry>.Some(e.clone()) }
+    }
+    Option<LyricsCacheEntry>.None
+}
+
+priv fn save_lyrics_cache(s: State, mut cmds: native.Cmds<Msg>) {
+    cmds.save("youtify_lyrics_v1", std.json.encode(s.lyrics_cache))
+}
+
+priv fn cache_lyrics(mut s: State, id: str, lines: Vec<LyricLine>, plain: Vec<str>, synced: bool, instrumental: bool, mut cmds: native.Cmds<Msg>) {
+    let out: Vec<LyricsCacheEntry> = [LyricsCacheEntry { video_id: id.clone(), lines: lines.clone(), plain: plain.clone(), synced, instrumental }]
+    let n = 0u64
+    for e in s.lyrics_cache {
+        if e.video_id != id && n < 39 {
+            out.push(e.clone())
+            n += 1
+        }
+    }
+    s.lyrics_cache = move out
+    save_lyrics_cache(s, mut cmds)
+}
+
+pub fn request_lyrics(mut s: State, mut cmds: native.Cmds<Msg>) {
+    let cur = s.player.current()
+    if cur is .None { s.notify("Play a song to see lyrics"); return }
+    let video = cur.unwrap_or(Video {})
+    let vid = video.id.clone()
+    s.sheet = "lyrics"
+    if s.cached_lyrics(vid.clone()) is .Some(e) {
+        s.lyrics = LyricsUi {
+            loading: false,
+            video_id: vid.clone(),
+            lines: e.lines.clone(),
+            plain: e.plain.clone(),
+            synced: e.synced,
+            instrumental: e.instrumental,
+            error: "",
+            fetched_for: vid.clone(),
+            active_line: -1
+        }
+        return
+    }
+    s.lyrics = LyricsUi { loading: true, video_id: vid.clone(), fetched_for: vid.clone(), active_line: -1 }
+    let dur = parse_duration(video.duration).to_u64()
+    let url = "https://lrclib.net/api/get?artist_name=${percent_encode(video.artist)}&track_name=${percent_encode(video.title)}&duration=$dur"
+    let already = false
+    for r in s.reqs {
+        if r.kind == "lyrics" && r.ref == vid { already = true }
+    }
+    if !already { s.queue_req("lyrics", url, "GET", "", false, vid.clone()) }
+    let _ = cmds
+}
+
+pub fn reload_lyrics(mut s: State, mut cmds: native.Cmds<Msg>) {
+    let out: Vec<LyricsCacheEntry> = []
+    let vid = s.lyrics.video_id.clone()
+    for e in s.lyrics_cache { if e.video_id != vid { out.push(e.clone()) } }
+    s.lyrics_cache = move out
+    save_lyrics_cache(s, mut cmds)
+    request_lyrics(mut s, mut cmds)
+}
+
+pub fn queue_lyrics_search(mut s: State, video: Video, mut cmds: native.Cmds<Msg>) {
+    let vid = video.id.clone()
+    let url = "https://lrclib.net/api/search?track_name=${percent_encode(video.title)}&artist_name=${percent_encode(video.artist)}"
+    let already = false
+    for r in s.reqs {
+        if r.kind == "lyrics_search" && r.ref == vid { already = true }
+    }
+    if !already { s.queue_req("lyrics_search", url, "GET", "", false, vid) }
+    let _ = cmds
+}
+
+priv fn apply_lyrics_parts(mut s: State, video_id: str, move rep: LyricsReply, mut cmds: native.Cmds<Msg>) -> bool {
+    if rep.instrumental {
+        s.lyrics = LyricsUi { loading: false, video_id: video_id.clone(), instrumental: true, fetched_for: video_id.clone(), active_line: -1 }
+        cache_lyrics(mut s, video_id, [], [], false, true, mut cmds)
+        return true
+    }
+    let synced_text = rep.synced_lyrics.unwrap_or("")
+    if synced_text.len() > 0 {
+        let lines = parse_lrc(synced_text)
+        if lines.len() > 0 {
+            s.lyrics = LyricsUi { loading: false, video_id: video_id.clone(), lines: lines.clone(), synced: true, fetched_for: video_id.clone(), active_line: -1 }
+            cache_lyrics(mut s, video_id, lines.clone(), [], true, false, mut cmds)
+            return true
+        }
+    }
+    let plain_text = rep.plain_lyrics.unwrap_or("")
+    if plain_text.len() > 0 {
+        let plain = split_lines_text(plain_text)
+        if plain.len() > 0 {
+            s.lyrics = LyricsUi { loading: false, video_id: video_id.clone(), plain: plain.clone(), synced: false, fetched_for: video_id.clone(), active_line: -1 }
+            cache_lyrics(mut s, video_id, [], plain.clone(), false, false, mut cmds)
+            return true
+        }
+    }
+    false
+}
+
+pub fn handle_lyrics_exact(mut s: State, video_id: str, ok: bool, status: u32, body: str, mut cmds: native.Cmds<Msg>) -> bool {
+    if video_id != s.lyrics.video_id { return true }
+    if !ok || status >= 400 || body.len() == 0 { return false }
+    let rep = std.json.decode<LyricsReply>(body) catch { _ => LyricsReply {} }
+    apply_lyrics_parts(mut s, video_id, move rep, mut cmds)
+}
+
+pub fn apply_lyrics_search_reply(mut s: State, video_id: str, ok: bool, status: u32, body: str, mut cmds: native.Cmds<Msg>) {
+    if video_id != s.lyrics.video_id { return }
+    s.lyrics.loading = false
+    if ok && status < 400 && body.len() > 0 {
+        let hits = std.json.decode<Vec<LyricsReply>>(body) catch { _ => [] }
+        for hit in hits {
+            if apply_lyrics_parts(mut s, video_id.clone(), hit.clone(), mut cmds) { return }
+        }
+    }
+    s.lyrics.error = "No lyrics found for this song."
+    s.lyrics.lines = []
+    s.lyrics.plain = []
+}
+
+pub fn apply_lyrics_reply(mut s: State, ok: bool, status: u32, body: str, mut cmds: native.Cmds<Msg>) {
+    let vid = s.lyrics.video_id.clone()
+    if handle_lyrics_exact(mut s, vid.clone(), ok, status, body, mut cmds) { return }
+    // Exact lookup missed: fall back to a loose title/artist search
+    let cur = s.player.current()
+    let current: Option<Video> = if cur is .Some(v) { Option<Video>.Some(v.clone()) } else { Option<Video>.None }
+    if current is .Some(video) {
+        if video.id == vid {
+            s.lyrics.loading = true
+            s.lyrics.error = ""
+            queue_lyrics_search(mut s, video.clone(), mut cmds)
+            return
+        }
+    }
+    s.lyrics.loading = false
+    s.lyrics.error = "No lyrics found for this song."
+    s.lyrics.lines = []
+    s.lyrics.plain = []
+}
+
+priv fn split_lines_text(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start = 0u64
+    for i in 0..text.len() {
+        if text.byte(i) == 10 {
+            let line = text[start..i].trim().clone()
+            if line.len() > 0 { out.push(line) }
+            start = i + 1
+        }
+    }
+    if start < text.len() {
+        let line = text[start..text.len()].trim().clone()
+        if line.len() > 0 { out.push(line) }
+    }
+    out
+}
+
+priv fn parse_int_range(s: str, start: u64, end: u64) -> u64 {
+    let v = 0u64
+    for i in start..end {
+        let b = s.byte(i)
+        if b >= 48 && b <= 57 { v = v * 10 + (b - 48).to_u64() }
+    }
+    v
+}
+
+priv fn parse_lrc_time(ts: str) -> f32 {
+    let colon = -1i64
+    for i in 0..ts.len() {
+        if ts.byte(i) == 58 { colon = i.to_i64(); break }
+    }
+    if colon < 0 { return -1.0 }
+    let c = colon.to_u64()
+    let min = parse_int_range(ts, 0, c)
+    let dot = -1i64
+    for i in c + 1..ts.len() {
+        if ts.byte(i) == 46 { dot = i.to_i64(); break }
+    }
+    let sec_end = if dot >= 0 { dot.to_u64() } else { ts.len() }
+    let sec = parse_int_range(ts, c + 1, sec_end)
+    let frac = 0.0
+    if dot >= 0 {
+        let scale = 0.1
+        let d = dot.to_u64() + 1
+        for i in d..ts.len() {
+            let b = ts.byte(i)
+            if b >= 48 && b <= 57 {
+                frac += (b - 48).to_f32() * scale
+                scale *= 0.1
+            }
+        }
+    }
+    (min * 60 + sec).to_f32() + frac
+}
+
+pub fn parse_lrc(text: str) -> Vec<LyricLine> {
+    let out: Vec<LyricLine> = []
+    let start = 0u64
+    for i in 0..text.len() + 1 {
+        let at_end = i == text.len()
+        if at_end || text.byte(i) == 10 {
+            if i > start {
+                let raw = text[start..i].trim().clone()
+                if raw.len() > 3 && raw.byte(0) == 91 {
+                    let close = -1i64
+                    for j in 1..raw.len() {
+                        if raw.byte(j) == 93 { close = j.to_i64(); break }
+                    }
+                    if close > 1 {
+                        let cl = close.to_u64()
+                        let ts = raw[1..cl].clone()
+                        let t = parse_lrc_time(ts)
+                        if t >= 0.0 {
+                            let body = raw[cl + 1..raw.len()].trim().clone()
+                            if body.len() > 0 {
+                                out.push(LyricLine { time: t, text: body })
+                            }
+                        }
+                    }
+                }
+            }
+            start = i + 1
+        }
+    }
+    // insertion sort by timestamp
+    let i = 1u64
+    while i < out.len() {
+        let item = out[i].clone()
+        let j = i.to_i64() - 1
+        while j >= 0 {
+            if out[j.to_u64()].time > item.time {
+                out[(j + 1).to_u64()] = out[j.to_u64()].clone()
+                j -= 1
+            } else {
+                break
+            }
+        }
+        out[(j + 1).to_u64()] = item.clone()
+        i += 1
+    }
+    out
+}
+
+pub fn sync_lyrics_scroll(mut s: State, mut cmds: native.Cmds<Msg>) {
+    if s.sheet != "lyrics" || !s.lyrics.synced || s.lyrics.lines.len() == 0 { return }
+    let active = -1i64
+    for i in 0..s.lyrics.lines.len() {
+        if s.lyrics.lines[i].time <= s.player.position { active = i.to_i64() }
+    }
+    if active >= 0 && active != s.lyrics.active_line {
+        s.lyrics.active_line = active
+        let line = if active > 3 { active - 3 } else { 0 }
+        let y = line.to_f32() * 38.0
+        cmds.scroll_to("root_layer/nav/sheet/lyrics_root/lyrics_scroll", y)
+    }
+}
+
+pub fn lyrics_sheet(s: State, mut v: native.View<Msg>) {
+    let cur = s.player.current()
+    let video = cur.unwrap_or(Video {})
+    v.col("lyrics_root", native.Style { flex: 1.0, background: SHEET_BG }) { v =>
+        v.row("lyrics_head", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_left: 20.0, padding_right: 12.0, padding_top: 18.0, padding_bottom: 10.0 }) { v =>
+            v.col("meta", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                v.text("t", "Lyrics", native.Style { font_size: 18.0, weight: .Heavy, color: WHITE })
+                let sub = if video.title.len() > 0 { "${video.title} · ${video.artist}" } else { "" }
+                v.lines("s", sub, 1, native.Style { font_size: 12.0, color: MUTED })
+            }
+            v.col("x", native.Style { width: 34.0, height: 34.0, align: .Center, justify: .Center, press_opacity: 0.5 }) { v =>
+                v.on_press(.CloseSheet)
+                icon(mut v, "i", "close", 20.0, MUTED)
+            }
+        }
+        if s.lyrics.loading {
+            v.col("lyrics_loading", native.Style { flex: 1.0, align: .Center, justify: .Center, gap: 12.0 }) { v =>
+                v.spinner("sp", GREEN)
+                v.text("t", "Finding lyrics…", native.Style { font_size: 13.0, color: MUTED })
+            }
+        } else if s.lyrics.error.len() > 0 {
+            v.col("lyrics_empty", native.Style { flex: 1.0, align: .Center, justify: .Center, gap: 10.0, padding: 26.0 }) { v =>
+                icon(mut v, "i", "lyrics", 36.0, SEP)
+                v.text("t", s.lyrics.error.clone(), native.Style { font_size: 14.0, weight: .Bold, color: WHITE, text_align: .Center })
+                v.col("retry", native.Style { padding_x: 16.0, padding_y: 9.0, radius: 18.0, background: FIELD_BG, press_opacity: 0.7 }) { v =>
+                    v.on_press(.ReloadLyrics)
+                    v.text("l", "Try again", native.Style { font_size: 12.5, weight: .Bold, color: WHITE })
+                }
+            }
+        } else if s.lyrics.instrumental {
+            v.col("lyrics_inst", native.Style { flex: 1.0, align: .Center, justify: .Center, gap: 10.0 }) { v =>
+                icon(mut v, "i", "lyrics", 36.0, SEP)
+                v.text("t", "Instrumental", native.Style { font_size: 15.0, weight: .Bold, color: WHITE })
+                v.text("s", "This track has no lyrics.", native.Style { font_size: 12.0, color: MUTED })
+            }
+        } else if s.lyrics.synced {
+            let active = -1i64
+            for i in 0..s.lyrics.lines.len() {
+                if s.lyrics.lines[i].time <= s.player.position { active = i.to_i64() }
+            }
+            v.scroll("lyrics_scroll", native.Style { flex: 1.0, padding_bottom: 26.0 }) { v =>
+                v.col("lyrics_lines", native.Style { padding_x: 22.0, padding_top: 8.0, gap: 12.0 }) { v =>
+                    for i in 0..s.lyrics.lines.len() {
+                        let line = s.lyrics.lines[i].clone()
+                        let is_active = i.to_i64() == active
+                        v.text("ll_$i", line.text.clone(), native.Style { font_size: if is_active { 18.0 } else { 15.0 }, weight: if is_active { .Heavy } else { .Medium }, color: if is_active { WHITE } else { MUTED }, line_height: 23.0 })
+                    }
+                }
+            }
+        } else if s.lyrics.plain.len() > 0 {
+            v.scroll("lyrics_plain_scroll", native.Style { flex: 1.0, padding_bottom: 26.0 }) { v =>
+                v.col("lyrics_plain", native.Style { padding_x: 22.0, padding_top: 8.0, gap: 10.0 }) { v =>
+                    for i in 0..s.lyrics.plain.len() {
+                        v.text("lp_$i", s.lyrics.plain[i].clone(), native.Style { font_size: 15.0, color: WHITE, line_height: 23.0 })
+                    }
+                }
+            }
+        } else {
+            v.col("lyrics_none", native.Style { flex: 1.0, align: .Center, justify: .Center }) { v =>
+                v.text("t", "No lyrics available", native.Style { font_size: 14.0, color: MUTED })
+            }
+        }
+    }
+}
+
+// ==================== Play next ====================
+
+pub fn State.add_next_in_queue(mut s: State, video: Video, mut cmds: native.Cmds<Msg>) {
+    if s.player.queue.len() == 0 {
+        s.play_list([video.clone()], 0, "Queue", mut cmds)
+        return
+    }
+    let insert_at = s.player.index + 1
+    let out: Vec<Video> = []
+    let inserted = false
+    for i in 0..s.player.queue.len() {
+        if i == insert_at {
+            out.push(video.clone())
+            inserted = true
+        }
+        out.push(s.player.queue[i].clone())
+    }
+    if !inserted { out.push(video.clone()) }
+    s.player.queue = move out
+    s.player.manual_count += 1
+    s.save_player(mut cmds)
+}
+
+// ==================== History ====================
+
+pub fn history_screen(s: State, mut v: native.View<Msg>) {
+    let top = v.env.top
+    let bottom = v.env.bottom
+    let count = s.search.recent_tracks.len()
+    v.col("hist_root", native.Style { flex: 1.0, background: BLACK, padding_top: top }) { v =>
+        v.row("hist_head", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_left: 8.0, padding_right: 14.0, height: 54.0 }) { v =>
+            v.col("back", native.Style { width: 42.0, height: 42.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+                v.on_press(.CloseHistory)
+                icon(mut v, "i", "arrow_back", 24.0, WHITE)
+            }
+            v.col("meta", native.Style { flex: 1.0, gap: 1.0 }) { v =>
+                v.text("t", "History", native.Style { font_size: 21.0, weight: .Heavy, color: WHITE })
+                v.text("s", plural(count, "recent song", "recent songs"), native.Style { font_size: 11.5, color: MUTED })
+            }
+            if count > 0 {
+                v.col("hist_clear", native.Style { padding_x: 12.0, padding_y: 7.0, radius: 15.0, background: FIELD_BG, press_opacity: 0.7 }) { v =>
+                    v.on_press(.SearchClearRecentTracks)
+                    v.text("l", "Clear", native.Style { font_size: 12.0, weight: .Bold, color: RED })
+                }
+            }
+        }
+        if count == 0 {
+            v.col("hist_empty", native.Style { flex: 1.0, align: .Center, justify: .Center, gap: 10.0, padding: 30.0 }) { v =>
+                icon(mut v, "i", "history", 42.0, SEP)
+                v.text("t", "Nothing played yet", native.Style { font_size: 15.0, weight: .Bold, color: WHITE })
+                v.text("s", "Songs you play will appear here so you can jump back in.", native.Style { font_size: 12.5, color: MUTED, text_align: .Center, line_height: 18.0 })
+            }
+        } else {
+            v.scroll("hist_scroll", native.Style { flex: 1.0, padding_bottom: bottom + 24.0 }) { v =>
+                v.col("hist_list", native.Style { padding_left: 12.0, padding_right: 12.0, gap: 4.0 }) { v =>
+                    for i in 0..count {
+                        let video = s.search.recent_tracks[i].clone()
+                        let vid = video.id.clone()
+                        v.row("hist_$vid", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_x: 8.0, padding_y: 7.0, radius: 10.0, background: CARD_BG, press_opacity: 0.75 }) { v =>
+                            v.on_press(.PlayRecentTrack(i))
+                            artwork(mut v, "art", video.art(), 46.0, 6.0)
+                            v.col("meta", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                                v.lines("t", video.title.clone(), 1, native.Style { font_size: 13.5, weight: .Bold, color: WHITE })
+                                v.lines("a", video.artist.clone(), 1, native.Style { font_size: 11.5, color: MUTED })
+                            }
+                            v.col("rm", native.Style { width: 36.0, height: 36.0, align: .Center, justify: .Center, press_opacity: 0.55 }) { v =>
+                                v.on_press(.SearchRemoveRecentTrack(vid.clone()))
+                                icon(mut v, "i", "close", 17.0, MUTED)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        toast_overlay(s, bottom + 16.0, mut v)
+    }
+}
+
+
+// ==================== Save queue ====================
+
+pub fn save_queue_as_playlist(mut s: State, mut cmds: native.Cmds<Msg>) {
+    if s.player.queue.len() == 0 { s.notify("Queue is empty"); return }
+    let base = if s.player.queue_title.len() > 0 && s.player.queue_title.len() < 60 { "${s.player.queue_title} queue" } else { "Saved queue" }
+    let pid = "local-${cmds.time()}"
+    let pl = UserPlaylist { id: pid.clone(), name: base.clone(), is_public: false, created_at: "", tracks: s.player.queue.clone() }
+    let out: Vec<UserPlaylist> = [pl.clone()]
+    for p in s.playlists { out.push(p.clone()) }
+    s.playlists = move out
+    let tracks_json = "["
+    let first = true
+    for v in s.player.queue {
+        if !first { tracks_json.push(",") }
+        tracks_json.push(video_json(v.clone()))
+        first = false
+    }
+    tracks_json.push("]")
+    if s.token.len() > 0 {
+        let body = "{\"name\":${native.quoted(base.clone())},\"isPublic\":false,\"tracks\":$tracks_json}"
+        s.queue_req("create_playlist", "${API_BASE}/playlists", "POST", body, true, pid.clone())
+    }
+    s.load_library(mut cmds)
+    s.player.show_queue = false
+    s.notify("Saved queue to \"$base\"")
+    cmds.haptic(.Success)
+}
+
+// ==================== Listening stats ====================
+
+pub fn format_listen_time(ms: u64) -> str {
+    let sec = ms / 1000
+    let h = sec / 3600
+    let m = (sec % 3600) / 60
+    if h > 0 {
+        if m > 0 { "${h}h ${m}m" } else { "${h}h" }
+    } else if m > 0 {
+        "${m}m"
+    } else {
+        "${sec}s"
+    }
+}
+
+pub fn State.record_play_stat(mut s: State, video: Video, ms: u64, mut cmds: native.Cmds<Msg>) {
+    if video.id.len() == 0 { return }
+    let found = -1i64
+    for i in 0..s.stats.items.len() {
+        if s.stats.items[i].video.id == video.id { found = i.to_i64() }
+    }
+    let add = if ms > 0 { ms } else { (parse_duration(video.duration) * 1000.0).to_u64() }
+    if found >= 0 {
+        let idx = found.to_u64()
+        s.stats.items[idx].plays += 1
+        s.stats.items[idx].ms += add
+        s.stats.items[idx].last_at = cmds.time().to_u64()
+        s.stats.items[idx].video = video.clone()
+    } else {
+        s.stats.items.push(PlayStat { video: video.clone(), plays: 1, ms: add, last_at: cmds.time().to_u64() })
+    }
+    s.stats.total_plays += 1
+    s.stats.total_ms += add
+    cmds.save("youtify_stats_v1", std.json.encode(s.stats.items))
+}
+
+pub fn State.recompute_stats(mut s: State) {
+    let p = 0u64
+    let t = 0u64
+    for it in s.stats.items {
+        p += it.plays
+        t += it.ms
+    }
+    s.stats.total_plays = p
+    s.stats.total_ms = t
+}
+
+pub fn clear_stats(mut s: State, mut cmds: native.Cmds<Msg>) {
+    s.stats.items = []
+    s.stats.total_plays = 0
+    s.stats.total_ms = 0
+    cmds.forget("youtify_stats_v1")
+    s.notify("Listening stats cleared")
+}
+
+pub fn sorted_stat_indices(items: Vec<PlayStat>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..items.len() { out.push(i) }
+    let i = 1u64
+    while i < out.len() {
+        let item = out[i]
+        let off = item
+        let j = i.to_i64() - 1
+        while j >= 0 {
+            let po = out[j.to_u64()]
+            let better = items[off].plays > items[po].plays
+                || (items[off].plays == items[po].plays && items[off].ms > items[po].ms)
+            if better {
+                out[(j + 1).to_u64()] = po
+                j -= 1
+            } else {
+                break
+            }
+        }
+        out[(j + 1).to_u64()] = item
+        i += 1
+    }
+    out
+}
+
+pub fn artist_stats(s: State) -> Vec<ArtistStat> {
+    let out: Vec<ArtistStat> = []
+    for it in s.stats.items {
+        let name = if it.video.artist.len() > 0 { it.video.artist.clone() } else { "Unknown artist" }
+        let found = -1i64
+        for i in 0..out.len() {
+            if out[i].name == name { found = i.to_i64() }
+        }
+        if found >= 0 {
+            let idx = found.to_u64()
+            out[idx].plays += it.plays
+            out[idx].ms += it.ms
+        } else {
+            out.push(ArtistStat { name: name.clone(), plays: it.plays, ms: it.ms })
+        }
+    }
+    let i = 1u64
+    while i < out.len() {
+        let item = out[i].clone()
+        let j = i.to_i64() - 1
+        while j >= 0 {
+            let prev = out[j.to_u64()].clone()
+            if item.plays > prev.plays || (item.plays == prev.plays && item.ms > prev.ms) {
+                out[(j + 1).to_u64()] = prev.clone()
+                j -= 1
+            } else {
+                break
+            }
+        }
+        out[(j + 1).to_u64()] = item
+        i += 1
+    }
+    out
+}
+
+pub fn stats_screen(s: State, mut v: native.View<Msg>) {
+    let top = v.env.top
+    let bottom = v.env.bottom
+    let count = s.stats.items.len()
+    v.col("stats_root", native.Style { flex: 1.0, background: BLACK, padding_top: top }) { v =>
+        v.row("stats_head", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_left: 8.0, padding_right: 14.0, height: 54.0 }) { v =>
+            v.col("back", native.Style { width: 42.0, height: 42.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+                v.on_press(.CloseStats)
+                icon(mut v, "i", "arrow_back", 24.0, WHITE)
+            }
+            v.col("meta", native.Style { flex: 1.0, gap: 1.0 }) { v =>
+                v.text("t", "Listening stats", native.Style { font_size: 21.0, weight: .Heavy, color: WHITE })
+                v.text("s", "Your music over time", native.Style { font_size: 11.5, color: MUTED })
+            }
+            if count > 0 {
+                v.col("stats_clear", native.Style { padding_x: 12.0, padding_y: 7.0, radius: 15.0, background: FIELD_BG, press_opacity: 0.7 }) { v =>
+                    v.on_press(.AskClearStats)
+                    v.text("l", "Clear", native.Style { font_size: 12.0, weight: .Bold, color: RED })
+                }
+            }
+        }
+        v.scroll("stats_scroll", native.Style { flex: 1.0, padding_bottom: bottom + 24.0 }) { v =>
+            v.col("stats_body", native.Style { padding_left: 16.0, padding_right: 16.0, gap: 14.0, padding_bottom: 24.0 }) { v =>
+                v.col("stats_hero", native.Style { padding: 20.0, radius: 14.0, background: BLOOD_DEEP, gradient_to: native.rgb(0x150507), gradient_angle: 140.0, border_width: 1.0, border_color: SEP, gap: 4.0 }) { v =>
+                    v.text("l", "Total listening time", native.Style { font_size: 12.0, weight: .Bold, color: BLOOD_BRIGHT })
+                    v.text("v", format_listen_time(s.stats.total_ms), native.Style { font_size: 34.0, weight: .Heavy, color: WHITE, line_height: 40.0 })
+                    v.text("s", "${plural(s.stats.total_plays, "play", "plays")} · ${plural(count, "song", "songs")}", native.Style { font_size: 12.5, color: MUTED })
+                }
+                if count == 0 {
+                    v.col("stats_empty", native.Style { padding: 26.0, align: .Center, gap: 8.0 }) { v =>
+                        icon(mut v, "i", "stats", 42.0, SEP)
+                        v.text("t", "No listening stats yet", native.Style { font_size: 15.0, weight: .Bold, color: WHITE })
+                        v.text("s", "Play songs for a bit and your top tracks and artists will show up here.", native.Style { font_size: 12.5, color: MUTED, text_align: .Center, line_height: 18.0 })
+                    }
+                } else {
+                    v.text("top_t", "Top tracks", native.Style { font_size: 15.0, weight: .Heavy, color: WHITE, padding_top: 2.0 })
+                    let order = sorted_stat_indices(s.stats.items.clone())
+                    let shown = if order.len() < 5 { order.len() } else { 5u64 }
+                    v.col("stats_tracks", native.Style { gap: 4.0 }) { v =>
+                        for i in 0..shown {
+                            let it = s.stats.items[order[i]].clone()
+                            let vid = it.video.id.clone()
+                            v.row("st_$vid", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_x: 8.0, padding_y: 7.0, radius: 10.0, background: CARD_BG, press_opacity: 0.75 }) { v =>
+                                v.on_press(.PlaySingle(it.video.clone()))
+                                v.text("rank", "${i + 1}", native.Style { width: 18.0, font_size: 12.0, weight: .Bold, color: MUTED })
+                                artwork(mut v, "art", it.video.art(), 42.0, 6.0)
+                                v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                                    v.lines("t", it.video.title.clone(), 1, native.Style { font_size: 13.5, weight: .Bold, color: WHITE })
+                                    v.lines("a", it.video.artist.clone(), 1, native.Style { font_size: 11.5, color: MUTED })
+                                }
+                                v.text("p", "${it.plays}x", native.Style { font_size: 12.0, weight: .Bold, color: GREEN })
+                            }
+                        }
+                    }
+                    v.text("top_a", "Top artists", native.Style { font_size: 15.0, weight: .Heavy, color: WHITE, padding_top: 4.0 })
+                    let artists = artist_stats(s)
+                    let ashow = if artists.len() < 5 { artists.len() } else { 5u64 }
+                    v.col("stats_artists", native.Style { gap: 4.0 }) { v =>
+                        for i in 0..ashow {
+                            let a = artists[i].clone()
+                            v.row("ar_$i", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_x: 10.0, padding_y: 10.0, radius: 10.0, background: CARD_BG }) { v =>
+                                v.col("ic", native.Style { width: 34.0, height: 34.0, radius: 17.0, background: BLOOD_CLOT, align: .Center, justify: .Center }) { v =>
+                                    icon(mut v, "i", "person", 18.0, BLOOD_BRIGHT)
+                                }
+                                v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                                    v.lines("n", a.name.clone(), 1, native.Style { font_size: 13.5, weight: .Bold, color: WHITE })
+                                    v.text("p", "${plural(a.plays, "play", "plays")} · ${format_listen_time(a.ms)}", native.Style { font_size: 11.5, color: MUTED })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        toast_overlay(s, bottom + 16.0, mut v)
+    }
+}

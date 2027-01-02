@@ -226,6 +226,47 @@ pub enum Msg {
     OpenYouTubeFromLink(str)
     LeaveApp
     ReturnApp
+    // Downloads & offline
+    OpenDownloads
+    CloseDownloads
+    DownloadsFilter(str)
+    DownloadVideo(Video)
+    DownloadCollection
+    DownloadFavorites
+    CancelDownload(str)
+    DeleteDownload(str)
+    RetryDownload(str)
+    AskDeleteAllDownloads
+    PlayDownloaded(str)
+    PlayAllDownloads
+    ShuffleDownloads
+    ToggleOfflineMode
+    OpenDownloadQuality
+    SetDownloadQuality(str)
+    ToggleDownloadWifi
+    ToggleAutoDownloadLikes
+    DownloadEvent(str)
+    // History
+    OpenHistory
+    CloseHistory
+    // Stats
+    OpenStats
+    CloseStats
+    AskClearStats
+    SaveQueueAsPlaylist
+    // Player extras
+    SleepTick
+    AnimTick
+    SetSleepTimer(u64)
+    SetSleepEndOfTrack
+    OpenSleepTimer
+    OpenAudioFx
+    SetSpeed(f32)
+    SetEqPreset(str)
+    OpenLyrics
+    ReloadLyrics
+    LyricsReply(bool, u32, str)
+    PlayNext(Video)
 }
 
 pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
@@ -373,6 +414,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             else if action == "leave_room" { room_leave(mut s, mut cmds) }
             else if action == "logout" { logout(mut s, mut cmds) }
             else if action == "remove_friend" { friend_action(mut s, "remove", ref, mut cmds) }
+            else if action == "delete_downloads" { delete_all_downloads(mut s, mut cmds) }
+            else if action == "clear_stats" { clear_stats(mut s, mut cmds) }
         }
         .DeletePlaylist(pid) => { delete_playlist(mut s, pid, mut cmds) }
         .ImportPreviewSubmit => { spotify_preview(mut s, mut cmds) }
@@ -867,6 +910,48 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             else { s.settings.taste_step = 0; s.settings.taste_selected = []; s.settings.show_taste = false; s.notify("Your music picks are ready") }
         }
         .OpenYouTubeFromLink(url) => { handle_link(mut s, url, mut cmds) }
+        .OpenDownloads => { s.downloads.show = true; s.downloads.filter = "all"; s.settings.show_settings = false; s.history_open = false; s.stats.show = false; s.sheet = "" }
+        .CloseDownloads => { s.downloads.show = false }
+        .DownloadsFilter(f) => { s.downloads.filter = move f }
+        .DownloadVideo(video) => { close_sheet(mut s); start_download(mut s, video.clone(), mut cmds) }
+        .DownloadCollection => { download_collection(mut s, mut cmds) }
+        .DownloadFavorites => { download_favorites(mut s, mut cmds) }
+        .CancelDownload(id) => { cancel_download(mut s, id, mut cmds) }
+        .DeleteDownload(id) => { delete_download(mut s, id, mut cmds) }
+        .RetryDownload(id) => { retry_download(mut s, id, mut cmds) }
+        .AskDeleteAllDownloads => { s.open_confirm("Delete all downloads?", "This removes every downloaded song from this device.", "Delete all", "delete_downloads", "") }
+        .PlayDownloaded(id) => { play_downloaded(mut s, id, mut cmds) }
+        .PlayAllDownloads => { play_all_downloads(mut s, false, mut cmds) }
+        .ShuffleDownloads => { play_all_downloads(mut s, true, mut cmds) }
+        .ToggleOfflineMode => { set_offline_mode(mut s, !s.downloads.offline_mode, mut cmds) }
+        .OpenDownloadQuality => { s.sheet = "download_quality" }
+        .SetDownloadQuality(q) => { set_download_quality(mut s, q, mut cmds) }
+        .ToggleDownloadWifi => { toggle_download_wifi(mut s, mut cmds) }
+        .ToggleAutoDownloadLikes => { toggle_auto_download_likes(mut s, mut cmds) }
+        .DownloadEvent(body) => { apply_download_event(mut s, body, mut cmds) }
+        .OpenHistory => { s.history_open = true; s.downloads.show = false; s.settings.show_settings = false; s.stats.show = false }
+        .CloseHistory => { s.history_open = false }
+        .OpenStats => { s.stats.show = true; s.downloads.show = false; s.history_open = false; s.settings.show_settings = false }
+        .CloseStats => { s.stats.show = false }
+        .AskClearStats => { s.open_confirm("Clear listening stats?", "This resets your play counts and total listening time on this device.", "Clear stats", "clear_stats", "") }
+        .SaveQueueAsPlaylist => { save_queue_as_playlist(mut s, mut cmds) }
+        .SleepTick => { sleep_tick(mut s, mut cmds) }
+        .AnimTick => { s.anim_tick = s.anim_tick + 1 }
+        .SetSleepTimer(m) => { set_sleep_timer(mut s, m, mut cmds) }
+        .SetSleepEndOfTrack => { set_sleep_end_of_track(mut s, mut cmds) }
+        .OpenSleepTimer => { s.sheet = "sleep" }
+        .OpenAudioFx => { s.sheet = "fx" }
+        .SetSpeed(sp) => { set_playback_speed(mut s, sp, mut cmds) }
+        .SetEqPreset(p) => { set_eq_preset(mut s, p, mut cmds) }
+        .OpenLyrics => { request_lyrics(mut s, mut cmds) }
+        .ReloadLyrics => { request_lyrics(mut s, mut cmds) }
+        .LyricsReply(ok, status, body) => { apply_lyrics_reply(mut s, ok, status, body, mut cmds) }
+        .PlayNext(video) => {
+            s.add_next_in_queue(video.clone(), mut cmds)
+            s.notify("Playing next: \"${video.title}\"")
+            cmds.haptic(.Light)
+            close_sheet(mut s)
+        }
         .LeaveApp => {
             s.save_player(mut cmds)
             s.load_library(mut cmds)
@@ -887,6 +972,9 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
     if s.booted && !s.loaded_recent { v.call("load_recent", "storage", "get", "[\"youtify_recent_searches_v1\"]") { move r => .StorageLoaded("recent", r.ok, r.body.clone()) } }
     if s.booted && !s.loaded_recent_tracks { v.call("load_rtracks", "storage", "get", "[\"youtify_recent_tracks_v1\"]") { move r => .StorageLoaded("recent_tracks", r.ok, r.body.clone()) } }
     if s.booted && !s.loaded_settings { v.call("load_settings", "storage", "get", "[\"youtify_swipe_direction\"]") { move r => .StorageLoaded("settings", r.ok, r.body.clone()) } }
+    if s.booted && !s.loaded_downloads { v.call("load_downloads", "storage", "get", "[\"youtify_downloads_v1\"]") { move r => .StorageLoaded("downloads", r.ok, r.body.clone()) } }
+    if s.booted && !s.loaded_stats { v.call("load_stats", "storage", "get", "[\"youtify_stats_v1\"]") { move r => .StorageLoaded("stats", r.ok, r.body.clone()) } }
+    if s.booted && !s.loaded_lyrics { v.call("load_lyrics", "storage", "get", "[\"youtify_lyrics_v1\"]") { move r => .StorageLoaded("lyrics", r.ok, r.body.clone()) } }
 
     // Pending HTTP requests.
     for req in s.reqs {
@@ -913,7 +1001,8 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
             }
             if s.player.audio_url.len() == 0 && s.player.error.len() == 0 && s.player.playing {
                 let want = video.id.clone()
-                let direct = video.direct_audio()
+                let local = s.download_path(video.id.clone())
+                let direct = if local.len() > 0 { local } else { video.direct_audio() }
                 let args = "[${native.quoted(want)},${native.quoted(video.title.clone())},${native.quoted(video.artist.clone())},${parse_duration(video.duration)},${native.quoted(direct)}]"
                 v.call("resolve_${want}", "audio", "resolve", args) { move r => .Resolved(want.clone(), r.ok, r.body.clone()) }
             }
@@ -921,6 +1010,11 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
         v.listen("audio_events", "audio", "state", "[]") { move r => .AudioTick(r.body.clone()) }
         v.listen("audio_actions", "audio", "action", "[]") { move r => .MediaAction(r.body.clone()) }
     }
+    v.listen("download_events", "downloads", "event", "[]") { move r => .DownloadEvent(r.body.clone()) }
+    if s.player.sleep_mode == "timer" && s.player.sleep_remaining > 0 {
+        v.every("sleep_tick", 1000.0, .SleepTick)
+    }
+    v.every("blood_anim", 200.0, .AnimTick)
 
     // Extract dominant color for open Collection artwork.
     if s.coll.open && s.coll.kind != "liked" && s.coll.kind != "mixes" && s.coll.kind != "albums" {
@@ -970,6 +1064,9 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
                 }
                 if s.player.show { player_screen(s, mut v) }
             }
+            if s.downloads.show { v.screen("downloads", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseDownloads); downloads_screen(s, mut v) } }
+            if s.history_open { v.screen("history", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseHistory); history_screen(s, mut v) } }
+            if s.stats.show { v.screen("stats", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseStats); stats_screen(s, mut v) } }
             if s.settings.show_settings { v.screen("settings", native.Screen { title: "Settings", tint: BLOOD_BRIGHT, title_color: WHITE, bar: BLACK, background: BLACK }) { v => v.on_back(.CloseSettings); settings_screen(s, mut v) } }
             if s.settings.show_profile { v.screen("profile", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseProfile); profile_screen(s, mut v) } }
             if s.settings.show_taste { v.screen("taste", native.Screen { title: if s.settings.taste_step == 0 { "Choose artists" } else { "Choose podcasts" }, tint: BLOOD_BRIGHT, title_color: WHITE, bar: BLACK, background: BLACK }) { v => v.on_back(.TasteBack); taste_screen(s, mut v) } }

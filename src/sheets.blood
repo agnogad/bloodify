@@ -27,6 +27,14 @@ pub fn sheet_draw(s: State, mut v: native.View<Msg>) {
         coll_options_sheet(s, mut v)
     } else if s.sheet == "coll_sort" {
         coll_sort_sheet(s, mut v)
+    } else if s.sheet == "download_quality" {
+        download_quality_sheet(s, mut v)
+    } else if s.sheet == "sleep" {
+        sleep_sheet(s, mut v)
+    } else if s.sheet == "fx" {
+        audio_fx_sheet(s, mut v)
+    } else if s.sheet == "lyrics" {
+        lyrics_sheet(s, mut v)
     }
 }
 
@@ -65,6 +73,9 @@ priv fn coll_options_sheet(s: State, mut v: native.View<Msg>) {
                 sheet_action("shuffle", "shuffle", "Shuffle play", .ShuffleCollection, mut v)
             }
             sheet_action("room", "room", "Start a Listening Room", .StartCollRoom, mut v)
+            if has {
+                sheet_action("download_coll", "download", "Download playlist for offline", .DownloadCollection, mut v)
+            }
             if show_lib {
                 sheet_action("lib", if liked { "heart" } else { "heart_o" }, if liked { "Remove from Your Library" } else { "Add to Your Library" }, .ToggleCollAlbum, mut v)
             }
@@ -91,6 +102,14 @@ priv fn song_sheet(s: State, video: Video, mut v: native.View<Msg>) {
             sheet_action("play", "play", "Play", .PlaySingle(video.clone()), mut v)
         }
         sheet_action("like", if liked { "heart" } else { "heart_o" }, if liked { "Remove from Liked Songs" } else { "Add to Liked Songs" }, .ToggleFavorite(video.clone()), mut v)
+        sheet_action("play_next", "queue", "Play next", .PlayNext(video.clone()), mut v)
+        if s.is_downloading(video.id.clone()) {
+            sheet_action("download", "close", "Cancel download", .CancelDownload(video.id.clone()), mut v)
+        } else if s.is_downloaded(video.id.clone()) {
+            sheet_action("download", "check_circle", "Downloaded · Remove from device", .DeleteDownload(video.id.clone()), mut v)
+        } else {
+            sheet_action("download", "download", "Download for offline", .DownloadVideo(video.clone()), mut v)
+        }
         if !s.sheet_from_player && s.coll.open && s.coll.kind == "user" {
             if s.coll.user_playlist is .Some(pl) {
                 sheet_action("rem_pl", "playlist_remove", "Remove from ${pl.name}", .RemoveTrackFromColl(video.id.clone()), mut v)

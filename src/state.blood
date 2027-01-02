@@ -45,6 +45,113 @@ pub struct PlayerState {
     counted_id: str = ""
     listener_paused: bool = false
     last_drift_seek_ms: i64 = 0
+    sleep_mode: str = ""
+    sleep_remaining: u64 = 0
+    sleep_total: u64 = 0
+    speed: f32 = 1.0
+    eq_enabled: bool = false
+    eq_preset: str = "Off"
+    bass_boost: u64 = 0
+}
+
+@derive(Eq, std.Json)
+pub struct DownloadItem {
+    id: str = ""
+    video: Video = Video {}
+    status: str = "queued"
+    progress: f32 = 0.0
+    path: str = ""
+    size_kb: u64 = 0
+    quality: str = "high"
+    error: str = ""
+}
+
+@derive(Eq, std.Json)
+pub struct DownloadsPersist {
+    items: Vec<DownloadItem> = []
+    offline_mode: bool = false
+    wifi_only: bool = true
+    auto_download_likes: bool = false
+    quality: str = "high"
+}
+
+@derive(Eq, std.Json)
+pub struct DownloadsUi {
+    items: Vec<DownloadItem> = []
+    show: bool = false
+    offline_mode: bool = false
+    wifi_only: bool = true
+    auto_download_likes: bool = false
+    quality: str = "high"
+    filter: str = "all"
+}
+
+@derive(Eq, std.Json)
+pub struct LyricLine {
+    time: f32 = 0.0
+    text: str = ""
+}
+
+@derive(Eq, std.Json)
+pub struct LyricsUi {
+    loading: bool = false
+    error: str = ""
+    video_id: str = ""
+    lines: Vec<LyricLine> = []
+    plain: Vec<str> = []
+    synced: bool = false
+    instrumental: bool = false
+    fetched_for: str = ""
+    active_line: i64 = -1
+}
+
+@derive(Eq, std.Json)
+pub struct LyricsCacheEntry {
+    @std.Json(rename_all: "camelCase") video_id: str = ""
+    lines: Vec<LyricLine> = []
+    plain: Vec<str> = []
+    synced: bool = false
+    instrumental: bool = false
+}
+
+@derive(Eq, std.Json)
+pub struct PlayStat {
+    video: Video = Video {}
+    plays: u64 = 0
+    ms: u64 = 0
+    last_at: u64 = 0
+}
+
+@derive(Eq, std.Json)
+pub struct ArtistStat {
+    name: str = ""
+    plays: u64 = 0
+    ms: u64 = 0
+}
+
+@derive(Eq, std.Json)
+pub struct StatsState {
+    show: bool = false
+    items: Vec<PlayStat> = []
+    total_plays: u64 = 0
+    total_ms: u64 = 0
+}
+
+@derive(Eq, std.Json)
+pub struct LyricsReply {
+    @std.Json(rename_all: "camelCase") synced_lyrics: Option<str> = .None
+    plain_lyrics: Option<str> = .None
+    instrumental: bool = false
+}
+
+@derive(Eq, std.Json)
+pub struct DownloadEventPayload {
+    id: str = ""
+    status: str = ""
+    progress: f32 = 0.0
+    path: str = ""
+    error: str = ""
+    @std.Json(rename_all: "camelCase") size_kb: u64 = 0
 }
 
 pub fn PlayerState.current(p: PlayerState) -> Option<Video> {
@@ -244,6 +351,13 @@ pub struct PlaybackPersist {
     shuffle: bool = false
     repeat: str = "off"
     manual_count: u64 = 0
+    speed: f32 = 1.0
+    eq_enabled: bool = false
+    eq_preset: str = "Off"
+    bass_boost: u64 = 0
+    sleep_mode: str = ""
+    sleep_remaining: u64 = 0
+    sleep_total: u64 = 0
 }
 
 @derive(Eq, std.Json)
@@ -257,6 +371,10 @@ pub struct State {
     loaded_settings: bool = false
     loaded_recent: bool = false
     loaded_recent_tracks: bool = false
+    loaded_downloads: bool = false
+    loaded_stats: bool = false
+    loaded_lyrics: bool = false
+    anim_tick: u64 = 0
     tab: u64 = 0
     next_req: u64 = 0
     reqs: Vec<Req> = []
@@ -269,6 +387,11 @@ pub struct State {
     room: RoomUi = RoomUi {}
     friends: FriendsUi = FriendsUi {}
     settings: SettingsState = SettingsState {}
+    downloads: DownloadsUi = DownloadsUi {}
+    lyrics: LyricsUi = LyricsUi {}
+    lyrics_cache: Vec<LyricsCacheEntry> = []
+    stats: StatsState = StatsState {}
+    history_open: bool = false
     incoming_invite: Option<IncomingRoomInvite> = .None
     // Artwork color cache & availability
     artwork_colors: Vec<ColorEntry> = []
@@ -423,8 +546,14 @@ pub fn State.load_library(s: State, mut cmds: native.Cmds<Msg>) {
 }
 
 pub fn State.save_player(s: State, mut cmds: native.Cmds<Msg>) {
-    let p = PlaybackPersist { queue: s.player.queue.clone(), queue_title: s.player.queue_title.clone(), index: s.player.index, position: s.player.position, shuffle: s.player.shuffle, repeat: s.player.repeat.clone(), manual_count: s.player.manual_count }
+    let p = PlaybackPersist { queue: s.player.queue.clone(), queue_title: s.player.queue_title.clone(), index: s.player.index, position: s.player.position, shuffle: s.player.shuffle, repeat: s.player.repeat.clone(), manual_count: s.player.manual_count, speed: s.player.speed, eq_enabled: s.player.eq_enabled, eq_preset: s.player.eq_preset.clone(), bass_boost: s.player.bass_boost, sleep_mode: s.player.sleep_mode.clone(), sleep_remaining: s.player.sleep_remaining, sleep_total: s.player.sleep_total }
     cmds.save("youtify_playback_state_v1", std.json.encode(p))
+}
+
+pub fn State.quality_label(s: State) -> str {
+    if s.downloads.quality == "low" { "Low · 96 kbps" }
+    else if s.downloads.quality == "medium" { "Standard · 160 kbps" }
+    else { "High · 320 kbps" }
 }
 
 pub fn State.save_recent(s: State, mut cmds: native.Cmds<Msg>) {
@@ -448,18 +577,19 @@ pub fn State.play_list(mut s: State, videos: Vec<Video>, start: u64, title: str,
     if videos.len() == 0 { return }
     let idx = if start < videos.len() { start } else { 0 }
     let first = videos[idx].clone()
+    let offline_blocked = s.downloads.offline_mode && first.direct_audio().len() == 0 && s.download_path(first.id.clone()).len() == 0
     s.player.queue = videos.clone()
     s.player.original_queue = videos.clone()
     s.player.queue_title = title.clone()
     s.player.index = idx
-    s.player.playing = true
-    s.player.loading = true
+    s.player.playing = !offline_blocked
+    s.player.loading = !offline_blocked
     s.player.position = 0.0
     s.player.duration = parse_duration(first.duration)
     s.player.audio_url = ""
     s.player.resolve_id = ""
     s.player.ended_seen = false
-    s.player.error = ""
+    s.player.error = if offline_blocked { "Offline mode is on. Only downloaded songs can play." } else { "" }
     s.player.manual_count = 0
     s.player.seek_drag = false
     s.player.listened_ms = 0.0
@@ -470,7 +600,13 @@ pub fn State.play_list(mut s: State, videos: Vec<Video>, start: u64, title: str,
         s.player.shuffle_mode = "off"
         s.player.shuffle = false
     }
+    if offline_blocked {
+        s.notify("This song isn't downloaded")
+        s.save_player(mut cmds)
+        return
+    }
     s.touch_recent(first.clone())
+    push_recent_track(mut s, first.clone(), mut cmds)
     s.save_player(mut cmds)
 }
 
@@ -593,13 +729,31 @@ pub fn State.start_current(mut s: State, mut cmds: native.Cmds<Msg>) {
         s.player.listened_ms = 0.0
         s.player.last_tick_pos = 0.0
         s.player.counted_id = ""
+        if s.downloads.offline_mode && video.direct_audio().len() == 0 && s.download_path(video.id).len() == 0 {
+            s.player.playing = false
+            s.player.loading = false
+            s.player.error = "Offline mode is on. Only downloaded songs can play."
+            s.notify("This song isn't downloaded")
+            s.save_player(mut cmds)
+            return
+        }
         s.touch_recent(video.clone())
+        push_recent_track(mut s, video.clone(), mut cmds)
         s.save_player(mut cmds)
     }
 }
 
 pub fn State.next_track(mut s: State, auto: bool, mut cmds: native.Cmds<Msg>) {
     if s.player.queue.len() == 0 { return }
+    if auto && s.player.sleep_mode == "song" {
+        s.player.sleep_mode = ""
+        s.player.playing = false
+        s.player.position = s.player.duration
+        cmds.call("audio", "pause", "[]")
+        s.notify("Sleep timer ended")
+        s.save_player(mut cmds)
+        return
+    }
     if auto && s.player.repeat == "one" {
         s.start_current(mut cmds)
         return
@@ -643,6 +797,15 @@ pub fn State.toggle_play(mut s: State, mut cmds: native.Cmds<Msg>) {
         if s.player.audio_url.len() > 0 { s.player.loading = false }
         cmds.call("audio", "pause", "[]")
     } else {
+        if s.downloads.offline_mode {
+            if s.player.current() is .Some(v) {
+                if v.direct_audio().len() == 0 && s.download_path(v.id.clone()).len() == 0 {
+                    s.player.error = "Offline mode is on. Only downloaded songs can play."
+                    s.notify("This song isn't downloaded")
+                    return
+                }
+            }
+        }
         s.player.playing = true
         s.player.error = ""
         if s.player.audio_url.len() > 0 {

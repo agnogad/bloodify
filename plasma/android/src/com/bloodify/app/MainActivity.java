@@ -26,6 +26,7 @@ public final class MainActivity extends Activity {
     private BloodifyAudio audio;
     private BloodifyArtwork artwork;
     private BloodifySse sse;
+    private BloodifyDownloads downloads;
     private FrameLayout root;
     private int stateToken;
     private int linkToken;
@@ -65,6 +66,7 @@ public final class MainActivity extends Activity {
         audio = new BloodifyAudio(this, engine);
         artwork = new BloodifyArtwork(engine);
         sse = new BloodifySse(engine);
+        downloads = new BloodifyDownloads(this, engine);
         renderer = new Renderer(root, engine);
 
         engine.onChange = renderer::render;
@@ -79,6 +81,7 @@ public final class MainActivity extends Activity {
             audio.cancel(token);
             artwork.cancel(token);
             sse.cancel(token);
+            downloads.cancel(token);
             if (token == stateToken) stateToken = 0;
             if (token == linkToken) linkToken = 0;
         };
@@ -168,6 +171,7 @@ public final class MainActivity extends Activity {
         audio.close();
         artwork.close();
         sse.close();
+        downloads.close();
         engine.close();
         super.onDestroy();
     }
@@ -240,6 +244,7 @@ public final class MainActivity extends Activity {
                     if (audio.call(token, name, method, args)) return;
                     if (artwork.call(token, name, method, args)) return;
                     if (sse.call(token, name, method, args)) return;
+                    if (downloads.call(token, name, method, args)) return;
                     if (!services.call(token, name, method, args)) engine.reply(token, false, 404, "");
                     return;
             }

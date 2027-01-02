@@ -339,6 +339,19 @@ pub fn settings_screen(s: State, mut v: native.View<Msg>) {
                     icon(mut v, "c", "chevron", 16.0, GREEN)
                 }
             }
+            settings_row(s, "downloads", "download", "Downloads & offline", "${s.downloaded_count()} downloaded · ${s.download_storage_text()}", .OpenDownloads, mut v)
+            v.row("audio_fx", native.Style { dir: .Row, align: .Center, gap: 14.0, padding_x: 4.0, padding_y: 12.0, press_opacity: 0.6 }) { v =>
+                v.on_press(.OpenAudioFx)
+                icon(mut v, "i", "equalizer", 24.0, WHITE)
+                v.col("m", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                    v.text("t", "Playback speed & equalizer", native.Style { font_size: 15.0, weight: .Semibold, color: WHITE })
+                    v.text("s", "${speed_label(s.player.speed)} · ${s.player.eq_preset.clone()} EQ", native.Style { font_size: 12.5, color: MUTED })
+                }
+                v.text("v", speed_label(s.player.speed), native.Style { font_size: 13.5, weight: .Semibold, color: GREEN })
+            }
+            settings_row(s, "sleep", "moon", "Sleep timer", if s.player.sleep_mode == "timer" { "Pausing in ~${(s.player.sleep_remaining + 59) / 60} min" } else if s.player.sleep_mode == "song" { "Pauses after the current track" } else { "Pause playback automatically" }, .OpenSleepTimer, mut v)
+            settings_row(s, "history", "history", "Listening history", "${plural(s.search.recent_tracks.len(), "recent song", "recent songs")}", .OpenHistory, mut v)
+            settings_row(s, "stats", "stats", "Listening stats", "${plural(s.stats.total_plays, "play", "plays")} · ${format_listen_time(s.stats.total_ms)}", .OpenStats, mut v)
             settings_row(s, "taste", "tune", "Personalize your music", "Choose artists and topics you love", .OpenTaste, mut v)
             settings_row(s, "friends", "people", "Friends", "Find friends and share music", .OpenFriends, mut v)
             settings_row(s, "quality", "devices", "High quality audio", if s.settings.high_quality { "Best available stream on Wi-Fi and cellular" } else { "Data saver mode" }, .ToggleQuality, mut v)

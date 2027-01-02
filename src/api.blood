@@ -763,6 +763,9 @@ pub fn apply_resolved(mut s: State, id: str, ok: bool, body: str, mut cmds: nati
     let cur_v = cur.unwrap_or(Video {})
     let args = "[${native.quoted(info.url)},$auto,$dur,${native.quoted(cur_v.title.clone())},${native.quoted(cur_v.artist.clone())},${native.quoted(cur_v.art())},$start_sec]"
     cmds.call("audio", "load", args)
+    cmds.call("audio", "speed", "[${s.player.speed}]")
+    if s.player.eq_enabled { cmds.call("audio", "equalizer", "[${native.quoted(s.player.eq_preset.clone())}]") }
+    if s.player.bass_boost > 0 { cmds.call("audio", "bass", "[${s.player.bass_boost}]") }
 }
 
 pub fn apply_artwork_color(mut s: State, url: str, ok: bool, body: str) {
@@ -795,11 +798,15 @@ pub fn apply_audio_tick(mut s: State, body: str, mut cmds: native.Cmds<Msg>) {
                     if !s.token.is_empty() && !has_req(s, "played") {
                         s.queue_req("played", "${API_BASE}/auth/played", "POST", "{}", true, cur.id.clone())
                     }
+                    let listened = s.player.listened_ms.to_u64()
+                    let played_video = cur.clone()
+                    s.record_play_stat(played_video, listened, mut cmds)
                 }
             }
         }
         s.player.last_tick_pos = st.position
         if st.position < s.player.duration - 1.0 { s.player.ended_seen = false }
+        sync_lyrics_scroll(mut s, mut cmds)
     }
     if st.error.len() > 0 && s.player.error.len() == 0 {
         s.player.error = st.error.clone()
@@ -1427,6 +1434,13 @@ pub fn handle_storage(mut s: State, key: str, ok: bool, body: str, mut cmds: nat
                 s.player.position = p.position
                 s.player.shuffle = p.shuffle
                 s.player.repeat = p.repeat.clone()
+                s.player.speed = if p.speed > 0.0 { p.speed } else { 1.0 }
+                s.player.eq_enabled = p.eq_enabled
+                s.player.eq_preset = p.eq_preset.clone()
+                s.player.bass_boost = p.bass_boost
+                s.player.sleep_mode = p.sleep_mode.clone()
+                s.player.sleep_remaining = p.sleep_remaining
+                s.player.sleep_total = p.sleep_total
                 s.player.duration = parse_duration(p.queue[s.player.index].duration)
                 s.player.playing = false
                 s.player.loading = false
@@ -1468,6 +1482,39 @@ pub fn handle_storage(mut s: State, key: str, ok: bool, body: str, mut cmds: nat
     } else if key == "settings" {
         s.loaded_settings = true
         if ok && (body == "Left" || body == "Right" || body == "Both") { s.settings.swipe_direction = body.clone() }
+    } else if key == "downloads" {
+        s.loaded_downloads = true
+        if ok && body.len() > 0 {
+            let p = std.json.decode<DownloadsPersist>(body) catch { _ => DownloadsPersist {} }
+            if p.items.len() > 0 {
+                let items = p.items.clone()
+                for i in 0..items.len() {
+                    if items[i].status == "downloading" || items[i].status == "queued" {
+                        items[i].status = "failed"
+                        items[i].error = "Interrupted"
+                        items[i].progress = 0.0
+                    }
+                }
+                s.downloads.items = move items
+            }
+            s.downloads.offline_mode = p.offline_mode
+            s.downloads.wifi_only = p.wifi_only
+            s.downloads.auto_download_likes = p.auto_download_likes
+            if p.quality.len() > 0 { s.downloads.quality = p.quality.clone() }
+        }
+    } else if key == "stats" {
+        s.loaded_stats = true
+        if ok && body.len() > 0 {
+            let list = std.json.decode<Vec<PlayStat>>(body) catch { _ => [] }
+            s.stats.items = move list
+            s.recompute_stats()
+        }
+    } else if key == "lyrics" {
+        s.loaded_lyrics = true
+        if ok && body.len() > 0 {
+            let list = std.json.decode<Vec<LyricsCacheEntry>>(body) catch { _ => [] }
+            s.lyrics_cache = move list
+        }
     }
     let _ = cmds
 }
@@ -1488,6 +1535,15 @@ pub fn handle_reply(mut s: State, id: u64, ok: bool, status: u32, body: str, mut
     if found < 0 { return }
     let _ = s.reqs.try_remove(found.to_u64())
     let err = error_text(body.clone())
+
+    if kind == "lyrics" {
+        apply_lyrics_reply(mut s, ok, status, body, mut cmds)
+        return
+    }
+    if kind == "lyrics_search" {
+        apply_lyrics_search_reply(mut s, rref.clone(), ok, status, body, mut cmds)
+        return
+    }
 
     if kind == "me" {
         if ok {
@@ -2076,6 +2132,9 @@ pub fn State.toggle_favorite(mut s: State, video: Video, mut cmds: native.Cmds<M
         s.favorites = move out
         if !s.token.is_empty() { s.queue_req("fav_add", "${API_BASE}/favorites", "POST", video_json(video), true, video.id.clone()) }
         s.notify("Added to Liked Songs")
+        if s.downloads.auto_download_likes && !s.is_downloaded(video.id.clone()) && !s.is_downloading(video.id.clone()) {
+            start_download(mut s, video.clone(), mut cmds)
+        }
     }
     s.sync_liked()
     s.load_library(mut cmds)

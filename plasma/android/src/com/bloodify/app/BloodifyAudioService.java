@@ -100,6 +100,16 @@ public final class BloodifyAudioService extends Service {
         });
     }
 
+    public static void setSpeed(float rate) {
+        if (!(rate > 0f && rate < 4f)) return;
+        mainHandler.post(() -> {
+            BloodifyAudioService svc = instance;
+            if (svc != null && svc.webView != null) {
+                svc.webView.evaluateJavascript("var v=document.querySelector('video');if(v)v.playbackRate=" + rate + ";", null);
+            }
+        });
+    }
+
     private static final class PersistentWebView extends WebView {
         PersistentWebView(Context context) {
             super(context);

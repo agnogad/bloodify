@@ -4,10 +4,14 @@ import android.app.Activity;
 import android.content.Intent;
 import android.media.AudioAttributes;
 import android.media.MediaPlayer;
+import android.media.PlaybackParams;
+import android.media.audiofx.BassBoost;
+import android.media.audiofx.Equalizer;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import java.io.File;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArraySet;
 import org.json.JSONArray;
@@ -41,6 +45,12 @@ final class BloodifyAudio implements AutoCloseable {
     private boolean directEnded = false;
     private boolean directLoading = false;
     private String directError = "";
+    private float playbackSpeed = 1.0f;
+    private boolean eqEnabled = false;
+    private String eqPreset = "Flat";
+    private int bassLevel = 0;
+    private Equalizer equalizer;
+    private BassBoost bassBoost;
     private volatile boolean closed;
 
     private final Runnable directTicker = new Runnable() {
@@ -106,6 +116,15 @@ final class BloodifyAudio implements AutoCloseable {
             case "stop":
                 handleStop(token);
                 return true;
+            case "speed":
+                handleSpeed(token, args);
+                return true;
+            case "equalizer":
+                handleEqualizer(token, args);
+                return true;
+            case "bass":
+                handleBass(token, args);
+                return true;
             case "current":
                 engine.reply(token, true, 200, buildStateJson());
                 return true;
@@ -127,12 +146,13 @@ final class BloodifyAudio implements AutoCloseable {
         String direct = args.optString(4, "").trim();
         try {
             JSONObject res = new JSONObject();
-            if (direct.startsWith("http://") || direct.startsWith("https://")) {
+            if (direct.startsWith("http://") || direct.startsWith("https://")
+                    || direct.startsWith("file://") || direct.startsWith("/")) {
                 res.put("url", direct);
                 res.put("duration", duration);
                 res.put("title", title);
                 res.put("artist", artist);
-                res.put("source", "direct");
+                res.put("source", direct.startsWith("/") || direct.startsWith("file://") ? "offline" : "direct");
                 res.put("ok", true);
                 engine.reply(token, true, 200, res.toString());
                 return;
@@ -277,6 +297,84 @@ final class BloodifyAudio implements AutoCloseable {
         if (token != 0) engine.reply(token, true, 200, "{\"ok\":true}");
     }
 
+    private void handleSpeed(int token, JSONArray args) {
+        try {
+            float speed = (float) safeNum(args != null ? args.optDouble(0, 1.0) : 1.0);
+            if (speed < 0.25f) speed = 0.25f;
+            if (speed > 4.0f) speed = 4.0f;
+            playbackSpeed = speed;
+            if (directPlayer != null && directPrepared && Build.VERSION.SDK_INT >= 23) {
+                try {
+                    PlaybackParams params = directPlayer.getPlaybackParams();
+                    params.setSpeed(speed);
+                    directPlayer.setPlaybackParams(params);
+                } catch (Exception ignored) {}
+            }
+            if ("yt-native".equals(backend)) BloodifyAudioService.setSpeed(speed);
+            if (token != 0) engine.reply(token, true, 200, "{\"ok\":true}");
+        } catch (Exception e) {
+            if (token != 0) engine.reply(token, false, 400, "");
+        }
+    }
+
+    private void handleEqualizer(int token, JSONArray args) {
+        eqPreset = args != null ? args.optString(0, "Flat") : "Flat";
+        eqEnabled = !"Off".equalsIgnoreCase(eqPreset);
+        applyAudioEffects();
+        if (token != 0) engine.reply(token, true, 200, "{\"ok\":true}");
+    }
+
+    private void handleBass(int token, JSONArray args) {
+        bassLevel = 0;
+        try { bassLevel = Math.max(0, Math.min(100, args != null ? args.optInt(0, 0) : 0)); } catch (Exception ignored) {}
+        applyAudioEffects();
+        if (token != 0) engine.reply(token, true, 200, "{\"ok\":true}");
+    }
+
+    private void applyAudioEffects() {
+        if (directPlayer == null || !directPrepared || Build.VERSION.SDK_INT < 9) return;
+        try {
+            int session = directPlayer.getAudioSessionId();
+            if (eqEnabled && equalizer == null) {
+                equalizer = new Equalizer(0, session);
+            }
+            if (bassLevel > 0 && bassBoost == null) {
+                bassBoost = new BassBoost(0, session);
+            }
+            if (equalizer != null) {
+                equalizer.setEnabled(eqEnabled);
+                if (eqEnabled) {
+                    short[] levels = new short[5];
+                    short bands = equalizer.getNumberOfBands();
+                    float strength = "Bass".equals(eqPreset) ? 1.0f : "Vocal".equals(eqPreset) ? 0.6f : "Treble".equals(eqPreset) ? 1.0f : 0.0f;
+                    for (short b = 0; b < bands; b++) {
+                        float weight = 0f;
+                        if ("Bass".equals(eqPreset)) weight = b < 2 ? strength : (b == 2 ? 0.25f : -0.3f);
+                        else if ("Vocal".equals(eqPreset)) weight = b == 2 ? strength : (b == 1 ? 0.3f : 0f);
+                        else if ("Treble".equals(eqPreset)) weight = b >= 3 ? strength : (b == 2 ? -0.2f : 0f);
+                        short[] range = equalizer.getBandLevelRange();
+                        short max = range.length > 1 ? range[1] : 1500;
+                        levels[Math.min(b, 4)] = (short) (weight * max * 0.7f);
+                    }
+                    for (short b = 0; b < bands; b++) equalizer.setBandLevel(b, levels[Math.min(b, 4)]);
+                }
+            }
+            if (bassBoost != null) {
+                if (bassBoost.getStrengthSupported()) {
+                    bassBoost.setStrength((short) bassLevel);
+                    bassBoost.setEnabled(bassLevel > 0);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void releaseAudioEffects() {
+        try { if (equalizer != null) equalizer.release(); } catch (Exception ignored) {}
+        try { if (bassBoost != null) bassBoost.release(); } catch (Exception ignored) {}
+        equalizer = null;
+        bassBoost = null;
+    }
+
     private void startYoutubeService(String videoId, String title, String artist, String artwork, boolean autoplay, double startSec) {
         Intent intent = new Intent(activity, BloodifyAudioService.class);
         intent.setAction(BloodifyAudioService.ACTION_LOAD);
@@ -313,6 +411,7 @@ final class BloodifyAudio implements AutoCloseable {
                 .setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                 .build());
+            if (url.startsWith("file://")) url = new File(android.net.Uri.parse(url).getPath()).getAbsolutePath();
             mp.setDataSource(url);
             mp.setOnPreparedListener(p -> {
                 if (directPlayer != p) return;
@@ -322,6 +421,14 @@ final class BloodifyAudio implements AutoCloseable {
                 if (startSec > 0.0) {
                     try { p.seekTo((int) Math.round(startSec * 1000.0)); } catch (Exception ignored) {}
                 }
+                if (Build.VERSION.SDK_INT >= 23 && Math.abs(playbackSpeed - 1.0f) > 0.001f) {
+                    try {
+                        PlaybackParams params = p.getPlaybackParams();
+                        params.setSpeed(playbackSpeed);
+                        p.setPlaybackParams(params);
+                    } catch (Exception ignored) {}
+                }
+                applyAudioEffects();
                 if (wantPlay) {
                     try { p.start(); } catch (Exception ignored) {}
                     main.removeCallbacks(directTicker);
@@ -355,6 +462,7 @@ final class BloodifyAudio implements AutoCloseable {
 
     private void releaseDirectPlayer() {
         main.removeCallbacks(directTicker);
+        releaseAudioEffects();
         directPrepared = false;
         directLoading = false;
         if (directPlayer != null) {

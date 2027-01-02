@@ -43,6 +43,26 @@ pub fn library_screen(s: State, mut v: native.View<Msg>) {
                 }
             }
         }
+        v.row("lib_extras", native.Style { dir: .Row, align: .Center, gap: 8.0, padding_left: 16.0, padding_right: 16.0, padding_bottom: 6.0 }) { v =>
+            v.row("lib_dl", native.Style { dir: .Row, align: .Center, gap: 7.0, height: 36.0, radius: 18.0, background: SURFACE, border_width: 1.0, border_color: SEP, padding_left: 12.0, padding_right: 12.0, press_opacity: 0.75 }) { v =>
+                v.on_press(.OpenDownloads)
+                icon(mut v, "i", "download", 17.0, GREEN)
+                v.text("l", "Downloads", native.Style { font_size: 12.5, weight: .Bold, color: WHITE })
+                if s.downloaded_count() > 0 {
+                    v.text("c", "${s.downloaded_count()}", native.Style { font_size: 11.5, weight: .Bold, color: GREEN })
+                }
+            }
+            v.row("lib_hist", native.Style { dir: .Row, align: .Center, gap: 7.0, height: 36.0, radius: 18.0, background: SURFACE, border_width: 1.0, border_color: SEP, padding_left: 12.0, padding_right: 12.0, press_opacity: 0.75 }) { v =>
+                v.on_press(.OpenHistory)
+                icon(mut v, "i", "history", 17.0, BLOOD_BRIGHT)
+                v.text("l", "History", native.Style { font_size: 12.5, weight: .Bold, color: WHITE })
+            }
+            v.row("lib_stats", native.Style { dir: .Row, align: .Center, gap: 7.0, height: 36.0, radius: 18.0, background: SURFACE, border_width: 1.0, border_color: SEP, padding_left: 12.0, padding_right: 12.0, press_opacity: 0.75 }) { v =>
+                v.on_press(.OpenStats)
+                icon(mut v, "i", "stats", 17.0, BLOOD_BRIGHT)
+                v.text("l", "Stats", native.Style { font_size: 12.5, weight: .Bold, color: WHITE })
+            }
+        }
         v.row("sort", native.Style { dir: .Row, align: .Center, gap: 8.0, padding_left: 18.0, padding_right: 18.0, padding_top: 4.0, padding_bottom: 10.0 }) { v =>
             icon(mut v, "i", "sort", 18.0, WHITE)
             v.text("label", "Liked Songs & Playlists", native.Style { flex: 1.0, font_size: 12.0, weight: .Bold, color: WHITE })

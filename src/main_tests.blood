@@ -649,3 +649,373 @@ test "restored paused track resumes cleanly from mini-player" {
     assert t.app.state.player.playing
     assert t.called("audio", "play").len() > 0
 }
+
+test "downloads can be fetched, listed, played offline and block streaming" {
+    let s = initial_state()
+    let v1 = Video { id: "d1", title: "Offline One", artist: "Artist", duration: "3:00" }
+    let v2 = Video { id: "d2", title: "Stream Two", artist: "Artist", duration: "3:00" }
+    s.catalog = [v1.clone(), v2.clone()]
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.tap("root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner/trend_d1/more")
+    assert t.has("root_layer/nav/sheet/song_sheet")
+    t.tap("root_layer/nav/sheet/song_sheet/download")
+    assert t.app.state.downloads.items.len() == 1
+    assert t.app.state.downloads.items[0].status == "queued"
+    assert t.called("downloads", "start").contains("d1")
+    t.emit("downloads", "event", "{\"id\":\"d1\",\"status\":\"downloading\",\"progress\":0.4,\"path\":\"\",\"error\":\"\",\"sizeKb\":120}")
+    assert t.app.state.downloads.items[0].status == "downloading"
+    assert t.app.state.downloads.items[0].progress > 0.39
+    t.emit("downloads", "event", "{\"id\":\"d1\",\"status\":\"done\",\"progress\":1.0,\"path\":\"/data/blob/d1.m4a\",\"error\":\"\",\"sizeKb\":3210}")
+    assert t.app.state.downloads.items[0].status == "done"
+    assert t.app.state.downloads.items[0].size_kb == 3210
+    assert t.app.state.is_downloaded("d1")
+    assert t.app.state.toast == "Downloaded \"Offline One\""
+    t.open_tab("root_layer/nav/main/tabs/library")
+    t.tap("${LP}/lib_extras/lib_dl")
+    assert t.has("root_layer/nav/downloads/dl_root")
+    assert t.has("root_layer/nav/downloads/dl_root/dl_scroll/dl_list/dl_wrap_d1/dl_d1")
+    t.tap("root_layer/nav/downloads/dl_root/dl_controls/quality_wrap/dl_quality")
+    assert t.has("root_layer/nav/sheet/dl_quality_sheet")
+    t.tap("root_layer/nav/sheet/dl_quality_sheet/dq_low")
+    assert t.app.state.downloads.quality == "low"
+    assert !t.has("root_layer/nav/sheet")
+    t.tap("root_layer/nav/downloads/dl_root/dl_controls/offline_wrap/dl_offline")
+    assert t.app.state.downloads.offline_mode
+    t.tap("root_layer/nav/downloads/dl_root/dl_scroll/dl_list/dl_wrap_d1/dl_d1")
+    assert t.app.state.player.current().unwrap_or(Video {}).id == "d1"
+    assert t.app.state.player.playing
+    assert t.called("audio", "resolve").contains("d1.m4a")
+    t.back()
+    t.open_tab("root_layer/nav/main/tabs/home")
+    t.tap("root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner/trend_d2")
+    assert t.app.state.player.current().unwrap_or(Video {}).id == "d2"
+    assert !t.app.state.player.playing
+    assert t.app.state.player.error.contains("Offline mode")
+    assert t.app.state.toast == "This song isn't downloaded"
+}
+
+test "lyrics sheet shows synced lyrics and plain fallback" {
+    let s = initial_state()
+    let v1 = Video { id: "ly1", title: "Lyric Song", artist: "Singer", duration: "3:20" }
+    s.player.queue = [v1.clone()]
+    s.player.index = 0
+    s.player.playing = true
+    s.player.loading = true
+    s.player.duration = 200.0
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.tap("root_layer/nav/main/tabs/home/page/mini_wrap/mini_card/mini_row/tap")
+    assert t.has("root_layer/nav/main/player/player_root")
+    t.tap("root_layer/nav/main/player/player_root/bottom_bar/lyrics")
+    assert t.has("root_layer/nav/sheet/lyrics_root")
+    assert t.app.state.lyrics.loading
+    t.reply("http", 200, "{\"syncedLyrics\":\"[00:00.50]Hello world\\n[00:10.00]Second line\",\"plainLyrics\":\"Ignored\",\"instrumental\":false}")
+    assert !t.app.state.lyrics.loading
+    assert t.app.state.lyrics.synced
+    assert t.app.state.lyrics.lines.len() == 2
+    assert t.app.state.lyrics.lines[0].time > 0.4
+    assert t.app.state.lyrics.lines[1].time > 9.9
+    assert t.text("root_layer/nav/sheet/lyrics_root/lyrics_scroll/lyrics_lines/ll_0") == "Hello world"
+    t.tap("root_layer/nav/sheet/lyrics_root/lyrics_head/x")
+    assert !t.has("root_layer/nav/sheet")
+    // Reopening uses the local lyrics cache without another request
+    t.tap("root_layer/nav/main/player/player_root/bottom_bar/lyrics")
+    assert !t.app.state.lyrics.loading
+    assert t.app.state.lyrics.synced
+    assert t.app.state.lyrics.lines.len() == 2
+    assert t.app.state.lyrics_cache.len() == 1
+    // Plain lyrics fallback when no synced lyrics are present
+    t.app.state.lyrics_cache = []
+    t.tap("root_layer/nav/sheet/lyrics_root/lyrics_head/x")
+    t.tap("root_layer/nav/main/player/player_root/bottom_bar/lyrics")
+    t.reply("http", 200, "{\"plainLyrics\":\"Line one\\nLine two\",\"instrumental\":false}")
+    assert !t.app.state.lyrics.synced
+    assert t.app.state.lyrics.plain.len() == 2
+    assert t.text("root_layer/nav/sheet/lyrics_root/lyrics_plain_scroll/lyrics_plain/lp_1") == "Line two"
+}
+
+test "sleep timer pauses playback and speed and equalizer apply" {
+    let s = initial_state()
+    let v1 = Video { id: "fx1", title: "FX Song", artist: "Artist", duration: "3:00" }
+    s.player.queue = [v1.clone()]
+    s.player.index = 0
+    s.player.playing = true
+    s.player.duration = 180.0
+    s.player.audio_url = "youtube://fx1"
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.tap("root_layer/nav/main/tabs/home/page/mini_wrap/mini_card/mini_row/tap")
+    t.tap("root_layer/nav/main/player/player_root/bottom_bar/fx")
+    assert t.has("root_layer/nav/sheet/fx_scroll/fx_root")
+    t.tap("root_layer/nav/sheet/fx_scroll/fx_root/speed_row/sp_1.5x")
+    assert t.app.state.player.speed == 1.5
+    assert t.called("audio", "speed").contains("1.5")
+    t.tap("root_layer/nav/sheet/fx_scroll/fx_root/eq_list/eq_Bass")
+    assert t.app.state.player.eq_preset == "Bass"
+    assert t.app.state.player.eq_enabled
+    assert t.app.state.player.bass_boost == 70
+    assert t.called("audio", "equalizer").contains("Bass")
+    assert t.called("audio", "bass").contains("70")
+    t.tap("root_layer/nav/sheet/fx_scroll/fx_root/fx_head/x")
+    assert !t.has("root_layer/nav/sheet")
+    t.tap("root_layer/nav/main/player/player_root/bottom_bar/sleep")
+    assert t.has("root_layer/nav/sheet/sleep_sheet_root")
+    t.tap("root_layer/nav/sheet/sleep_sheet_root/sleep_15")
+    assert t.app.state.player.sleep_mode == "timer"
+    assert t.app.state.player.sleep_remaining == 900
+    assert !t.has("root_layer/nav/sheet")
+    t.tap("root_layer/nav/main/player/player_root/bottom_bar/sleep")
+    t.tap("root_layer/nav/sheet/sleep_sheet_root/sleep_song")
+    assert t.app.state.player.sleep_mode == "song"
+    t.emit("audio", "state", "{\"playing\":true,\"position\":179.0,\"duration\":180.0,\"ended\":true,\"loading\":false,\"error\":\"\"}")
+    assert t.app.state.player.sleep_mode == ""
+    assert !t.app.state.player.playing
+    assert t.called("audio", "pause").len() > 0
+}
+
+test "sleep timer counts down and pauses" {
+    let s = initial_state()
+    let v1 = Video { id: "sl1", title: "Sleepy", artist: "Artist", duration: "3:00" }
+    s.player.queue = [v1.clone()]
+    s.player.index = 0
+    s.player.playing = true
+    s.player.duration = 180.0
+    s.player.audio_url = "youtube://sl1"
+    s.player.sleep_mode = "timer"
+    s.player.sleep_remaining = 1
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.wait(1100.0)
+    assert t.app.state.player.sleep_remaining == 0
+    assert t.app.state.player.sleep_mode == ""
+    assert !t.app.state.player.playing
+    assert t.called("audio", "pause").len() > 0
+}
+
+test "play next inserts after current and history tracks plays" {
+    let s = initial_state()
+    let v1 = Video { id: "h1", title: "History One", artist: "Artist", duration: "3:00" }
+    let v2 = Video { id: "h2", title: "History Two", artist: "Artist", duration: "3:00" }
+    let v3 = Video { id: "h3", title: "Play Next", artist: "Artist", duration: "3:00" }
+    s.catalog = [v1.clone(), v2.clone(), v3.clone()]
+    s.player.queue = [v1.clone(), v2.clone()]
+    s.player.original_queue = [v1.clone(), v2.clone()]
+    s.player.index = 0
+    s.player.playing = false
+    s.search.recent_tracks = [v1.clone(), v2.clone()]
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.tap("root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner/trend_h3/more")
+    t.tap("root_layer/nav/sheet/song_sheet/play_next")
+    assert t.app.state.player.manual_count == 1
+    assert t.app.state.player.queue.len() == 3
+    assert t.app.state.player.queue[1].id == "h3"
+    assert t.app.state.player.queue[2].id == "h2"
+    assert t.app.state.toast == "Playing next: \"Play Next\""
+    t.open_tab("root_layer/nav/main/tabs/library")
+    t.tap("${LP}/lib_extras/lib_hist")
+    assert t.has("root_layer/nav/history/hist_root")
+    assert t.has("root_layer/nav/history/hist_root/hist_scroll/hist_list/hist_h1")
+    t.tap("root_layer/nav/history/hist_root/hist_scroll/hist_list/hist_h1")
+    assert t.app.state.player.current().unwrap_or(Video {}).id == "h1"
+    assert t.app.state.player.playing
+    t.tap("root_layer/nav/history/hist_root/hist_scroll/hist_list/hist_h2/rm")
+    assert t.app.state.search.recent_tracks.len() == 1
+    t.tap("root_layer/nav/history/hist_root/hist_head/hist_clear")
+    assert t.app.state.search.recent_tracks.len() == 0
+    assert t.has("root_layer/nav/history/hist_root/hist_empty")
+}
+
+test "resolved playback applies saved speed and equalizer" {
+    let s = initial_state()
+    let v1 = Video { id: "sp1", title: "Speedy", artist: "Artist", duration: "3:00" }
+    s.player.queue = [v1.clone()]
+    s.player.index = 0
+    s.player.playing = true
+    s.player.loading = true
+    s.player.duration = 180.0
+    s.player.speed = 1.25
+    s.player.eq_enabled = true
+    s.player.eq_preset = "Vocal"
+    s.player.bass_boost = 20
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    assert t.called("audio", "resolve").contains("sp1")
+    t.reply("audio", 200, "{\"url\":\"https://example.com/sp1.m4a\",\"source\":\"test\",\"duration\":180.0}")
+    assert t.called("audio", "load").contains("sp1.m4a")
+    assert t.called("audio", "speed").contains("1.25")
+    assert t.called("audio", "equalizer").contains("Vocal")
+    assert t.called("audio", "bass").contains("20")
+}
+
+test "download preferences pass quality and auto-download liked songs" {
+    let s = initial_state()
+    let v1 = Video { id: "al1", title: "Auto Like", artist: "Artist", duration: "3:00" }
+    s.catalog = [v1.clone()]
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.open_tab("root_layer/nav/main/tabs/library")
+    t.tap("${LP}/lib_extras/lib_dl")
+    assert t.has("root_layer/nav/downloads/dl_root/dl_prefs/dl_wifi")
+    assert t.app.state.downloads.wifi_only
+    t.tap("root_layer/nav/downloads/dl_root/dl_controls/quality_wrap/dl_quality")
+    t.tap("root_layer/nav/sheet/dl_quality_sheet/dq_low")
+    assert t.app.state.downloads.quality == "low"
+    t.tap("root_layer/nav/downloads/dl_root/dl_prefs/dl_wifi")
+    assert !t.app.state.downloads.wifi_only
+    t.tap("root_layer/nav/downloads/dl_root/dl_prefs/dl_auto")
+    assert t.app.state.downloads.auto_download_likes
+    t.back()
+    t.open_tab("root_layer/nav/main/tabs/home")
+    t.tap("root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner/trend_al1/more")
+    t.tap("root_layer/nav/sheet/song_sheet/like")
+    assert t.app.state.is_favorite("al1")
+    assert t.app.state.downloads.items.len() == 1
+    assert t.app.state.downloads.items[0].id == "al1"
+    assert t.app.state.downloads.items[0].quality == "low"
+    let started = t.called("downloads", "start")
+    assert started.contains("al1")
+    assert started.contains("\"low\"")
+    assert started.contains("false")
+}
+
+test "shuffle downloads keeps every song exactly once and failed items can be removed" {
+    let s = initial_state()
+    let a = Video { id: "sh1", title: "A", artist: "Artist", duration: "2:00" }
+    let b = Video { id: "sh2", title: "B", artist: "Artist", duration: "2:00" }
+    let c = Video { id: "sh3", title: "C", artist: "Artist", duration: "2:00" }
+    let d = Video { id: "sh4", title: "D", artist: "Artist", duration: "2:00" }
+    let bad = Video { id: "bad1", title: "Broken", artist: "Artist", duration: "2:00" }
+    s.downloads.items = [
+        DownloadItem { id: "sh1", video: a.clone(), status: "done", progress: 1.0, path: "/tmp/sh1.m4a", size_kb: 100, quality: "high" },
+        DownloadItem { id: "sh2", video: b.clone(), status: "done", progress: 1.0, path: "/tmp/sh2.m4a", size_kb: 100, quality: "high" },
+        DownloadItem { id: "sh3", video: c.clone(), status: "done", progress: 1.0, path: "/tmp/sh3.m4a", size_kb: 100, quality: "high" },
+        DownloadItem { id: "sh4", video: d.clone(), status: "done", progress: 1.0, path: "/tmp/sh4.m4a", size_kb: 100, quality: "high" },
+        DownloadItem { id: "bad1", video: bad.clone(), status: "failed", progress: 0.0, error: "Network lost", quality: "high" }
+    ]
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.open_tab("root_layer/nav/main/tabs/library")
+    t.tap("${LP}/lib_extras/lib_dl")
+    assert t.has("root_layer/nav/downloads/dl_root/dl_prefs/dl_wifi")
+    t.tap("root_layer/nav/downloads/dl_root/dl_actions/shuffle_all_wrap/dl_shuffle_all")
+    assert t.app.state.player.queue.len() == 4
+    for i in 0..4 {
+        for j in 0..4 {
+            if i != j { assert t.app.state.player.queue[i].id != t.app.state.player.queue[j].id }
+        }
+    }
+    assert t.app.state.player.playing
+    t.tap("root_layer/nav/downloads/dl_root/dl_scroll/dl_list/dl_wrap_bad1/dl_bad1/act/remove")
+    assert t.app.state.downloads.items.len() == 4
+    assert t.called("downloads", "delete").contains("bad1")
+}
+
+test "listening stats record, show and clear" {
+    let s = initial_state()
+    let v1 = Video { id: "st1", title: "Stat Song", artist: "Stat Artist", duration: "3:00" }
+    s.player.queue = [v1.clone()]
+    s.player.index = 0
+    s.player.playing = true
+    s.player.loading = false
+    s.player.audio_url = "https://example.com/st1.m4a"
+    s.player.duration = 180.0
+    s.player.last_tick_pos = 64.0
+    s.player.listened_ms = 60000.0
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.emit("audio", "state", "{\"playing\":true,\"position\":65.0,\"duration\":180.0,\"ended\":false,\"loading\":false,\"error\":\"\"}")
+    assert t.app.state.stats.total_plays == 1
+    assert t.app.state.stats.total_ms == 61000
+    assert t.app.state.stats.items.len() == 1
+    assert t.app.state.stats.items[0].plays == 1
+    t.open_tab("root_layer/nav/main/tabs/library")
+    t.tap("${LP}/lib_extras/lib_stats")
+    assert t.has("root_layer/nav/stats/stats_root")
+    assert t.text("root_layer/nav/stats/stats_root/stats_scroll/stats_body/stats_hero/v") == "1m"
+    assert t.has("root_layer/nav/stats/stats_root/stats_scroll/stats_body/stats_tracks/st_st1")
+    t.tap("root_layer/nav/stats/stats_root/stats_head/stats_clear")
+    assert t.app.state.confirm_title == "Clear listening stats?"
+    t.tap("root_layer/confirm_backdrop/confirm_card/acts/ok")
+    assert t.app.state.stats.total_plays == 0
+    assert t.app.state.stats.total_ms == 0
+    assert t.has("root_layer/nav/stats/stats_root/stats_scroll/stats_body/stats_empty")
+}
+
+test "save current queue as a playlist" {
+    let s = initial_state()
+    let v1 = Video { id: "sq1", title: "Queue One", artist: "Artist", duration: "3:00" }
+    let v2 = Video { id: "sq2", title: "Queue Two", artist: "Artist", duration: "3:00" }
+    s.player.queue = [v1.clone(), v2.clone()]
+    s.player.index = 0
+    s.player.playing = true
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.tap("root_layer/nav/main/tabs/home/page/mini_wrap/mini_card/mini_row/tap")
+    assert t.has("root_layer/nav/main/player/player_root/bottom_bar/queue")
+    t.tap("root_layer/nav/main/player/player_root/bottom_bar/queue")
+    assert t.has("root_layer/nav/queue/queue_sheet/qh/save")
+    t.tap("root_layer/nav/queue/queue_sheet/qh/save")
+    assert t.app.state.playlists.len() == 1
+    assert t.app.state.playlists[0].name == "Saved queue"
+    assert t.app.state.playlists[0].tracks.len() == 2
+    assert t.app.state.playlists[0].tracks[1].id == "sq2"
+    assert !t.has("root_layer/nav/queue/queue_sheet")
+}
+
+test "lyrics search fallback finds a loose match" {
+    let s = initial_state()
+    let v1 = Video { id: "ls1", title: "Rare Song", artist: "Some Singer", duration: "3:20" }
+    s.player.queue = [v1.clone()]
+    s.player.index = 0
+    s.player.playing = true
+    s.player.loading = true
+    s.player.duration = 200.0
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.tap("root_layer/nav/main/tabs/home/page/mini_wrap/mini_card/mini_row/tap")
+    t.tap("root_layer/nav/main/player/player_root/bottom_bar/lyrics")
+    assert t.app.state.lyrics.loading
+    t.reply("http", 200, "{\"syncedLyrics\":null,\"plainLyrics\":null,\"instrumental\":false}")
+    assert t.app.state.lyrics.loading
+    assert t.app.state.reqs.len() == 1
+    assert t.app.state.reqs[0].kind == "lyrics_search"
+    t.reply("http", 200, "[{\"syncedLyrics\":null,\"plainLyrics\":\"Found one\\nFound two\",\"instrumental\":false}]")
+    assert !t.app.state.lyrics.loading
+    assert t.app.state.lyrics.plain.len() == 2
+    assert t.app.state.lyrics.video_id == "ls1"
+}
+
+test "synced lyrics highlight the active line while playing" {
+    let s = initial_state()
+    let v1 = Video { id: "sy1", title: "Sync Song", artist: "Artist", duration: "3:00" }
+    s.player.queue = [v1.clone()]
+    s.player.index = 0
+    s.player.playing = true
+    s.player.loading = false
+    s.player.audio_url = "https://example.com/sy1.m4a"
+    s.player.duration = 180.0
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.tap("root_layer/nav/main/tabs/home/page/mini_wrap/mini_card/mini_row/tap")
+    t.tap("root_layer/nav/main/player/player_root/bottom_bar/lyrics")
+    t.reply("http", 200, "{\"syncedLyrics\":\"[00:00.50]First line\\n[00:10.00]Second line\",\"instrumental\":false}")
+    assert t.app.state.lyrics.active_line == -1
+    t.emit("audio", "state", "{\"playing\":true,\"position\":12.0,\"duration\":180.0,\"ended\":false,\"loading\":false,\"error\":\"\"}")
+    assert t.app.state.lyrics.active_line == 1
+    assert t.text("root_layer/nav/sheet/lyrics_root/lyrics_scroll/lyrics_lines/ll_1") == "Second line"
+}
+
+test "stats and lyrics cache restore from storage" {
+    let s = initial_state()
+    s.booted = true
+    s.loaded_auth = true
+    s.loaded_player = true
+    s.loaded_favs = true
+    s.loaded_liked = true
+    s.loaded_pls = true
+    s.loaded_settings = true
+    s.loaded_recent = true
+    s.loaded_recent_tracks = true
+    s.loaded_downloads = true
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.reply("storage", 200, "[{\"video\":{\"id\":\"stx\",\"title\":\"Loaded Song\",\"artist\":\"Artist\",\"duration\":\"2:00\"},\"plays\":3,\"ms\":120000,\"last_at\":10}]")
+    assert t.app.state.loaded_stats
+    assert t.app.state.stats.items.len() == 1
+    assert t.app.state.stats.total_plays == 3
+    assert t.app.state.stats.total_ms == 120000
+    t.reply("storage", 200, "[{\"videoId\":\"lyx\",\"lines\":[{\"time\":1.0,\"text\":\"Cached line\"}],\"plain\":[],\"synced\":true,\"instrumental\":false}]")
+    assert t.app.state.loaded_lyrics
+    assert t.app.state.lyrics_cache.len() == 1
+    assert t.app.state.lyrics_cache[0].video_id == "lyx"
+    assert t.app.state.lyrics_cache[0].lines[0].text == "Cached line"
+}

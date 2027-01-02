@@ -97,7 +97,9 @@ priv fn shelf(s: State, key: str, title_text: str, albums: Vec<MusicAlbum>, see_
 
 pub fn home_screen(s: State, mut v: native.View<Msg>) {
     let top = v.env.top
-    v.scroll("home_scroll", native.Style { flex: 1.0, background: native.rgb(0x28060D), gradient_to: BLACK, gradient_angle: 180.0, padding_bottom: 18.0 }) { v =>
+    let b = breath_wave(v.time())
+    let top_col = native.rgb(0x28060D).mix(native.rgb(0x3B0813), b * 0.55)
+    v.scroll("home_scroll", native.Style { flex: 1.0, background: top_col, gradient_to: BLACK, gradient_angle: 180.0, padding_bottom: 18.0 }) { v =>
         v.col("inner", native.Style { padding_top: top }) { v =>
             v.col("drip_top", native.Style { position: .Absolute, left: 0.0, right: 0.0, top: 0.0, width_pct: 100.0, overflow: .Hidden }) { v =>
                 blood_drip_banner(mut v, "drips", v.env.width, 32.0)
