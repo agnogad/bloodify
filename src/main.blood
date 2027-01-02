@@ -274,6 +274,21 @@ pub enum Msg {
     ShareStats
     AskClearStats
     SaveQueueAsPlaylist
+    // Radio Builder
+    OpenRadioBuilder
+    CloseRadioBuilder
+    RadioTab(str)
+    RadioQuery(str)
+    RadioToggleArtist(str)
+    RadioToggleSong(str)
+    RadioMood(str)
+    RadioSurprise
+    RadioClear
+    RadioTune
+    RadioRefresh
+    RadioPlay
+    RadioPlayAt(u64)
+    RadioSavePlaylist
     // Scrobbling
     OpenScrobbling
     CloseScrobbling
@@ -1020,6 +1035,54 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         .ShareStats => { cmds.share(stats_receipt_text(s)); s.notify("Listening receipt shared"); cmds.haptic(.Light) }
         .AskClearStats => { s.open_confirm("Clear listening stats?", "This resets your play counts, listening time and listening insights on this device.", "Clear stats", "clear_stats", "") }
         .SaveQueueAsPlaylist => { save_queue_as_playlist(mut s, mut cmds) }
+        .OpenRadioBuilder => {
+            s.radio.show = true
+            s.radio.query = ""
+            s.downloads.show = false
+            s.history_open = false
+            s.stats.show = false
+            s.scrobble.show = false
+            s.sponsor.show = false
+            s.settings.show_settings = false
+        }
+        .CloseRadioBuilder => { s.radio.show = false }
+        .RadioTab(tab) => { s.radio.tab = move tab; s.radio.query = "" }
+        .RadioQuery(q) => { s.radio.query = move q }
+        .RadioToggleArtist(name) => { radio_toggle_artist(mut s, name) }
+        .RadioToggleSong(id) => { radio_toggle_song(mut s, id) }
+        .RadioMood(mood) => { radio_set_mood(mut s, mood) }
+        .RadioSurprise => {
+            radio_surprise(mut s, cmds.time().to_u64())
+            if s.radio.built {
+                s.notify("Surprise radio tuned · ${plural(s.radio.preview.len(), "track", "tracks")}")
+                cmds.haptic(.Select)
+            } else {
+                s.notify("Like or play a few songs first")
+            }
+        }
+        .RadioClear => { radio_clear(mut s); cmds.haptic(.Light) }
+        .RadioTune => {
+            radio_build(mut s)
+            if s.radio.built {
+                s.notify("Radio tuned · ${plural(s.radio.preview.len(), "track", "tracks")}")
+                cmds.haptic(.Light)
+            } else {
+                s.notify("Nothing to tune yet")
+            }
+        }
+        .RadioRefresh => {
+            if s.radio.built {
+                s.radio.seed += 1
+                radio_build(mut s)
+                s.notify("Radio refreshed")
+                cmds.haptic(.Select)
+            } else {
+                radio_build(mut s)
+            }
+        }
+        .RadioPlay => { radio_play(mut s, 0, mut cmds) }
+        .RadioPlayAt(i) => { radio_play(mut s, i, mut cmds) }
+        .RadioSavePlaylist => { radio_save_playlist(mut s, mut cmds) }
         .OpenScrobbling => {
             s.scrobble.show = true
             s.scrobble.username_input = s.scrobble.username.clone()
@@ -1208,6 +1271,7 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
             if s.history_open { v.screen("history", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseHistory); history_screen(s, mut v) } }
             if s.stats.show { v.screen("stats", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseStats); stats_screen(s, mut v) } }
             if s.stats.wrapped_open { v.screen("wrapped", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseWrapped); wrapped_screen(s, mut v) } }
+            if s.radio.show { v.screen("radio_builder", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseRadioBuilder); radio_screen(s, mut v) } }
             if s.scrobble.show { v.screen("scrobbling", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseScrobbling); scrobbling_screen(s, mut v) } }
             if s.sponsor.show { v.screen("sponsor", native.Screen { header: false, background: BLACK }) { v => v.on_back(.CloseSponsor); sponsor_screen(s, mut v) } }
             if s.settings.show_settings { v.screen("settings", native.Screen { title: "Settings", tint: BLOOD_BRIGHT, title_color: WHITE, bar: BLACK, background: BLACK }) { v => v.on_back(.CloseSettings); settings_screen(s, mut v) } }

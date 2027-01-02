@@ -1995,3 +1995,152 @@ test "listening events restore from saved stats" {
     assert summary.peak_hour == 14
     assert summary.top_weekday == 2
 }
+
+test "radio builder tunes, saves and plays a custom station" {
+    let s = initial_state()
+    let a1 = Video { id: "ra1", title: "Alpha Song", artist: "Artist A", duration: "3:00" }
+    let a2 = Video { id: "ra2", title: "Alpha Two", artist: "Artist A", duration: "3:00" }
+    let b1 = Video { id: "rb1", title: "Beta Song", artist: "Artist B", duration: "3:00" }
+    let g1 = Video { id: "rg1", title: "Gamma Song", artist: "Artist C", duration: "3:00" }
+    let d1 = Video { id: "rd1", title: "Delta Song", artist: "Artist D", duration: "3:00" }
+    let e1 = Video { id: "re1", title: "Echo Song", artist: "Artist E", duration: "3:00" }
+    s.catalog = [a1.clone(), a2.clone(), b1.clone(), g1.clone(), d1.clone(), e1.clone()]
+    s.recent = []
+    s.favorites = [b1.clone(), g1.clone()]
+    s.search.recent_tracks = []
+    s.search.results = []
+    s.playlists = []
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.open_tab("root_layer/nav/main/tabs/library")
+    t.tap("${LP}/lib_extras/lib_radio")
+    let rb = "root_layer/nav/radio_builder/radio_root"
+    let body = "${rb}/radio_scroll/radio_body"
+    assert t.has("${rb}")
+    assert t.text("${rb}/radio_head/meta/t") == "Radio Builder"
+    // Pick an artist by searching the artist tab.
+    t.type_text("${body}/radio_search/q", "Artist A")
+    t.tap("${body}/radio_artist_list/ra_0")
+    assert t.app.state.radio.selected_artists.len() == 1
+    assert t.app.state.radio.selected_artists[0] == "Artist A"
+    // Pick a seed song on the songs tab.
+    t.tap("${body}/radio_tabs/tab_songs")
+    t.type_text("${body}/radio_search/q", "Gamma")
+    t.tap("${body}/radio_song_list/rs_0")
+    assert t.app.state.radio.selected_songs.len() == 1
+    assert t.app.state.radio.selected_songs[0] == "rg1"
+    // Choose a mood.
+    t.tap("${body}/radio_tabs/tab_moods")
+    t.tap("${body}/radio_moods/rm_late")
+    assert t.app.state.radio.mood == "late"
+    // Tune the station.
+    t.tap("${rb}/radio_bar_wrap/radio_tune")
+    assert t.app.state.radio.built
+    assert t.app.state.radio.preview.len() == 6
+    assert t.app.state.radio.preview[0].id == "rg1"
+    let title = radio_title(t.app.state)
+    assert title == "Artist A +1 radio"
+    assert t.text("${body}/radio_hero/radio_hero_title") == title
+    assert t.has("${body}/radio_preview/pv_list/pv_0")
+    assert t.has("${rb}/radio_bar_wrap/radio_bar/radio_play")
+    // Save the generated radio as a playlist.
+    t.tap("${rb}/radio_bar_wrap/radio_bar/radio_save")
+    assert t.app.state.radio.saved
+    assert t.app.state.playlists.len() == 1
+    assert t.app.state.playlists[0].name == title
+    assert t.app.state.playlists[0].tracks.len() == 6
+    assert t.called("storage", "set").contains("youtify_user_playlists_v1")
+    t.tap("${rb}/radio_bar_wrap/radio_bar/radio_save")
+    assert t.app.state.playlists.len() == 1
+    assert t.app.state.toast == "This radio is already saved"
+    // Refresh builds a new variation and clears the saved marker.
+    t.tap("${rb}/radio_bar_wrap/radio_bar/radio_refresh")
+    assert t.app.state.radio.seed == 1
+    assert t.app.state.radio.built
+    assert !t.app.state.radio.saved
+    assert t.app.state.toast == "Radio refreshed"
+    let expected = t.app.state.radio.preview.len()
+    // Play the radio.
+    t.tap("${rb}/radio_bar_wrap/radio_bar/radio_play")
+    assert !t.app.state.radio.show
+    assert t.app.state.player.playing
+    assert t.app.state.player.queue_title == title
+    assert t.app.state.player.queue.len() == expected
+    assert t.app.state.player.queue[0].id == "rg1"
+}
+
+test "radio builder surprise, reset, mood-only mix and close" {
+    let s = initial_state()
+    let v1 = Video { id: "s1", title: "One", artist: "Nova", duration: "3:00" }
+    let v2 = Video { id: "s2", title: "Two", artist: "Orbit", duration: "3:00" }
+    let v3 = Video { id: "s3", title: "Three", artist: "Pulse", duration: "3:00" }
+    let v4 = Video { id: "s4", title: "Four", artist: "Quartz", duration: "3:00" }
+    s.catalog = [v1.clone(), v2.clone(), v3.clone(), v4.clone()]
+    s.recent = []
+    s.favorites = [v3.clone()]
+    s.search.recent_tracks = []
+    s.search.results = []
+    s.playlists = []
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.open_tab("root_layer/nav/main/tabs/library")
+    t.tap("${LP}/lib_extras/lib_radio")
+    let rb = "root_layer/nav/radio_builder/radio_root"
+    let body = "${rb}/radio_scroll/radio_body"
+    t.tap("${body}/radio_hero/radio_hero_actions/radio_surprise")
+    assert t.app.state.radio.built
+    assert t.app.state.radio.preview.len() == 4
+    assert t.app.state.radio.selected_artists.len() > 0
+    assert t.app.state.radio.selected_songs.len() == 1
+    assert t.app.state.toast.contains("Surprise radio tuned")
+    t.tap("${rb}/radio_bar_wrap/radio_bar/radio_save")
+    assert t.app.state.radio.saved
+    assert t.app.state.playlists.len() == 1
+    // Reset clears seeds, mood and preview.
+    t.tap("${rb}/radio_head/radio_reset")
+    assert t.app.state.radio.selected_artists.len() == 0
+    assert t.app.state.radio.selected_songs.len() == 0
+    assert t.app.state.radio.mood == "balanced"
+    assert !t.app.state.radio.built
+    assert t.app.state.radio.preview.len() == 0
+    assert !t.app.state.radio.saved
+    // Mood-only mix works without seeds.
+    t.tap("${rb}/radio_bar_wrap/radio_tune")
+    assert t.app.state.radio.built
+    assert t.app.state.radio.preview.len() == 4
+    assert radio_title(t.app.state) == "My Mix radio"
+    t.tap("${rb}/radio_head/back")
+    assert !t.app.state.radio.show
+    assert !t.has("${rb}")
+}
+
+test "radio builder discovery puts unplayed tracks ahead of heavy rotation" {
+    let s = initial_state()
+    let p1 = Video { id: "p1", title: "Played One", artist: "Repeat", duration: "3:00" }
+    let p2 = Video { id: "p2", title: "Played Two", artist: "Repeat", duration: "3:00" }
+    let u1 = Video { id: "u1", title: "Fresh One", artist: "Fresh", duration: "3:00" }
+    let u2 = Video { id: "u2", title: "Fresh Two", artist: "Fresh", duration: "3:00" }
+    let u3 = Video { id: "u3", title: "Fresh Three", artist: "Fresh", duration: "3:00" }
+    let u4 = Video { id: "u4", title: "Fresh Four", artist: "Fresh", duration: "3:00" }
+    s.catalog = [p1.clone(), p2.clone(), u1.clone(), u2.clone(), u3.clone(), u4.clone()]
+    s.recent = []
+    s.favorites = []
+    s.search.recent_tracks = []
+    s.search.results = []
+    s.playlists = []
+    s.stats.items = [
+        PlayStat { video: p1.clone(), plays: 9, ms: 1620000, last_at: 10 },
+        PlayStat { video: p2.clone(), plays: 7, ms: 1260000, last_at: 9 }
+    ]
+    s.radio.mood = "discovery"
+    let mix = radio_generate(s)
+    assert mix.len() == 6
+    assert mix[0].id != "p1"
+    assert mix[0].id != "p2"
+    assert mix[4].id == "p2"
+    assert mix[5].id == "p1"
+    // Different moods rank the same tracks differently.
+    s.radio.mood = "chill"
+    let chill_mix = radio_generate(s)
+    s.radio.mood = "upbeat"
+    let upbeat_mix = radio_generate(s)
+    assert chill_mix[0].id != upbeat_mix[0].id
+}

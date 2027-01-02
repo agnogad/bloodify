@@ -1,0 +1,613 @@
+namespace app
+
+// ==================== Radio Builder ====================
+
+pub fn radio_moods() -> Vec<str> {
+    ["balanced", "chill", "upbeat", "late", "discovery"]
+}
+
+pub fn radio_mood_name(key: str) -> str {
+    if key == "chill" { "Chill" }
+    else if key == "upbeat" { "Upbeat" }
+    else if key == "late" { "Late Night" }
+    else if key == "discovery" { "Discovery" }
+    else { "Balanced" }
+}
+
+pub fn radio_mood_desc(key: str) -> str {
+    if key == "chill" { "Softer, slower picks for winding down." }
+    else if key == "upbeat" { "High-energy tracks to keep you moving." }
+    else if key == "late" { "After-hours mood for quiet listening." }
+    else if key == "discovery" { "Deep cuts and songs you haven't played yet." }
+    else { "A mix of your seeds and fresh finds." }
+}
+
+pub fn radio_mood_icon(key: str) -> str {
+    if key == "chill" { "headphones" }
+    else if key == "upbeat" { "equalizer" }
+    else if key == "late" { "moon" }
+    else if key == "discovery" { "north_west" }
+    else { "auto_awesome" }
+}
+
+priv fn radio_has_video(items: Vec<Video>, id: str) -> bool {
+    for v in items {
+        if v.id == id { return true }
+    }
+    false
+}
+
+pub fn radio_pool(s: State) -> Vec<Video> {
+    let out: Vec<Video> = []
+    for v in s.favorites {
+        if v.id.len() > 0 && !radio_has_video(out, v.id) { out.push(v.clone()) }
+    }
+    for v in s.search.results {
+        if out.len() >= 180 { break }
+        if v.id.len() > 0 && !radio_has_video(out, v.id) { out.push(v.clone()) }
+    }
+    for v in s.catalog {
+        if out.len() >= 180 { break }
+        if v.id.len() > 0 && !radio_has_video(out, v.id) { out.push(v.clone()) }
+    }
+    for v in s.recent {
+        if out.len() >= 180 { break }
+        if v.id.len() > 0 && !radio_has_video(out, v.id) { out.push(v.clone()) }
+    }
+    for v in s.search.recent_tracks {
+        if out.len() >= 180 { break }
+        if v.id.len() > 0 && !radio_has_video(out, v.id) { out.push(v.clone()) }
+    }
+    for p in s.playlists {
+        for v in p.tracks {
+            if out.len() >= 180 { break }
+            if v.id.len() > 0 && !radio_has_video(out, v.id) { out.push(v.clone()) }
+        }
+    }
+    for it in s.stats.items {
+        if out.len() >= 180 { break }
+        if it.video.id.len() > 0 && !radio_has_video(out, it.video.id) { out.push(it.video.clone()) }
+    }
+    out
+}
+
+pub fn radio_artists(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for v in radio_pool(s) {
+        let artist = v.artist.trim().clone()
+        if artist.len() == 0 { continue }
+        let dup = false
+        for a in out {
+            if a == artist { dup = true }
+        }
+        if !dup { out.push(artist) }
+    }
+    out
+}
+
+pub fn radio_artist_count(s: State, artist: str) -> u64 {
+    let n = 0u64
+    for v in radio_pool(s) {
+        if v.artist.trim() == artist { n += 1 }
+    }
+    n
+}
+
+pub fn radio_is_artist_selected(s: State, artist: str) -> bool {
+    for a in s.radio.selected_artists {
+        if a == artist { return true }
+    }
+    false
+}
+
+pub fn radio_is_song_selected(s: State, id: str) -> bool {
+    for song in s.radio.selected_songs {
+        if song == id { return true }
+    }
+    false
+}
+
+pub fn radio_selection_count(s: State) -> u64 {
+    s.radio.selected_artists.len() + s.radio.selected_songs.len()
+}
+
+pub fn radio_seed_summary(s: State) -> str {
+    let artists = s.radio.selected_artists.len()
+    let songs = s.radio.selected_songs.len()
+    if artists == 0 && songs == 0 { return "${radio_mood_name(s.radio.mood.clone())} mood" }
+    if artists > 0 && songs > 0 {
+        return "${plural(artists, "artist", "artists")} · ${plural(songs, "song", "songs")} · ${radio_mood_name(s.radio.mood.clone())}"
+    }
+    if artists > 0 { return "${plural(artists, "artist", "artists")} · ${radio_mood_name(s.radio.mood.clone())}" }
+    "${plural(songs, "song", "songs")} · ${radio_mood_name(s.radio.mood.clone())}"
+}
+
+pub fn radio_title(s: State) -> str {
+    if s.radio.selected_artists.len() > 0 {
+        let base = s.radio.selected_artists[0].clone()
+        let extra = s.radio.selected_artists.len() + s.radio.selected_songs.len() - 1
+        if extra > 0 { return "${base} +${extra} radio" }
+        return "${base} radio"
+    }
+    if s.radio.selected_songs.len() > 0 {
+        let first = s.radio.selected_songs[0].clone()
+        for v in radio_pool(s) {
+            if v.id == first {
+                let extra = s.radio.selected_songs.len() - 1
+                if extra > 0 { return "${v.title} +${extra} radio" }
+                return "${v.title} radio"
+            }
+        }
+        if s.radio.selected_songs.len() == 1 { return "Custom radio" }
+        return "Custom radio +${s.radio.selected_songs.len() - 1}"
+    }
+    let mood = s.radio.mood.clone()
+    if mood == "balanced" { "My Mix radio" } else { "${radio_mood_name(mood)} radio" }
+}
+
+priv fn radio_hash(text: str, salt: u64) -> u64 {
+    let h = (5381u64 + salt) % 1000000007
+    for i in 0..text.len() {
+        h = (h * 33 + text.byte(i).to_u64()) % 1000000007
+    }
+    h
+}
+
+priv fn radio_energy(id: str) -> u64 {
+    radio_hash(id, 11) % 100
+}
+
+priv fn radio_plays(s: State, id: str) -> u64 {
+    for it in s.stats.items {
+        if it.video.id == id { return it.plays }
+    }
+    0
+}
+
+priv fn radio_seed_order(s: State, v: Video) -> u64 {
+    let i = 0u64
+    for id in s.radio.selected_songs {
+        if id == v.id { return i }
+        i += 1
+    }
+    let a = 0u64
+    for artist in s.radio.selected_artists {
+        if artist == v.artist.trim() {
+            return 1000 + a * 1000 + radio_hash(v.id.clone(), 3) % 1000
+        }
+        a += 1
+    }
+    999999999u64
+}
+
+priv fn radio_candidate_rank(s: State, v: Video, mood: str, seed: u64) -> u64 {
+    let e = radio_energy(v.id.clone())
+    let jitter = radio_hash(v.id.clone(), seed + 29)
+    if mood == "chill" {
+        let d = if e > 25 { e - 25 } else { 25 - e }
+        return d * 40000 + jitter % 30000
+    }
+    if mood == "upbeat" {
+        let d = if e > 80 { e - 80 } else { 80 - e }
+        return d * 40000 + jitter % 30000
+    }
+    if mood == "late" {
+        let d = if e > 45 { e - 45 } else { 45 - e }
+        return d * 40000 + jitter % 20000
+    }
+    if mood == "discovery" {
+        let plays = radio_plays(s, v.id.clone())
+        let fav = if s.is_favorite(v.id.clone()) { 8000u64 } else { 0u64 }
+        return plays * 140000 + fav + jitter % 20000
+    }
+    jitter % 100000
+}
+
+pub fn radio_generate(s: State) -> Vec<Video> {
+    let pool = radio_pool(s)
+    if pool.len() == 0 { return [] }
+    let seed = s.radio.seed
+    let mood = s.radio.mood.clone()
+    let seeds: Vec<Video> = []
+    let seed_ranks: Vec<u64> = []
+    let rest: Vec<Video> = []
+    let rest_ranks: Vec<u64> = []
+    for v in pool {
+        let order = radio_seed_order(s, v.clone())
+        if order < 999999999 {
+            seeds.push(v.clone())
+            seed_ranks.push(order)
+        } else {
+            rest.push(v.clone())
+            rest_ranks.push(radio_candidate_rank(s, v.clone(), mood.clone(), seed))
+        }
+    }
+    let i = 1u64
+    while i < seeds.len() {
+        let item = seeds[i].clone()
+        let rank = seed_ranks[i]
+        let j = i.to_i64() - 1
+        while j >= 0 && seed_ranks[j.to_u64()] > rank {
+            seeds[(j + 1).to_u64()] = seeds[j.to_u64()].clone()
+            seed_ranks[(j + 1).to_u64()] = seed_ranks[j.to_u64()]
+            j -= 1
+        }
+        seeds[(j + 1).to_u64()] = item
+        seed_ranks[(j + 1).to_u64()] = rank
+        i += 1
+    }
+    let j2 = 1u64
+    while j2 < rest.len() {
+        let item = rest[j2].clone()
+        let rank = rest_ranks[j2]
+        let k = j2.to_i64() - 1
+        while k >= 0 && rest_ranks[k.to_u64()] > rank {
+            rest[(k + 1).to_u64()] = rest[k.to_u64()].clone()
+            rest_ranks[(k + 1).to_u64()] = rest_ranks[k.to_u64()]
+            k -= 1
+        }
+        rest[(k + 1).to_u64()] = item
+        rest_ranks[(k + 1).to_u64()] = rank
+        j2 += 1
+    }
+    let total = seeds.len() + rest.len()
+    let limit = if total < 25 { total } else { 25u64 }
+    let out: Vec<Video> = []
+    let si = 0u64
+    let ri = 0u64
+    while out.len() < limit {
+        if si < seeds.len() && (ri >= rest.len() || out.len() % 3 == 0) {
+            out.push(seeds[si].clone())
+            si += 1
+        } else if ri < rest.len() {
+            out.push(rest[ri].clone())
+            ri += 1
+        } else if si < seeds.len() {
+            out.push(seeds[si].clone())
+            si += 1
+        } else {
+            break
+        }
+    }
+    out
+}
+
+pub fn radio_mark_dirty(mut s: State) {
+    s.radio.built = false
+    s.radio.saved = false
+    s.radio.preview = []
+}
+
+pub fn radio_build(mut s: State) {
+    let generated = radio_generate(s)
+    s.radio.preview = move generated
+    s.radio.built = s.radio.preview.len() > 0
+    s.radio.saved = false
+}
+
+pub fn radio_toggle_artist(mut s: State, name: str) {
+    let out: Vec<str> = []
+    let found = false
+    for a in s.radio.selected_artists {
+        if a == name { found = true } else { out.push(a.clone()) }
+    }
+    if !found && s.radio.selected_artists.len() < 8 { out.push(name.clone()) }
+    s.radio.selected_artists = move out
+    radio_mark_dirty(mut s)
+}
+
+pub fn radio_toggle_song(mut s: State, id: str) {
+    let out: Vec<str> = []
+    let found = false
+    for song in s.radio.selected_songs {
+        if song == id { found = true } else { out.push(song.clone()) }
+    }
+    if !found && s.radio.selected_songs.len() < 8 { out.push(id.clone()) }
+    s.radio.selected_songs = move out
+    radio_mark_dirty(mut s)
+}
+
+pub fn radio_set_mood(mut s: State, mood: str) {
+    s.radio.mood = mood.clone()
+    radio_mark_dirty(mut s)
+}
+
+pub fn radio_clear(mut s: State) {
+    s.radio.selected_artists = []
+    s.radio.selected_songs = []
+    s.radio.mood = "balanced"
+    s.radio.query = ""
+    s.radio.tab = "artists"
+    s.radio.seed = 0
+    radio_mark_dirty(mut s)
+}
+
+pub fn radio_surprise(mut s: State, salt: u64) {
+    let artists = radio_artists(s)
+    let pool = radio_pool(s)
+    if pool.len() == 0 { return }
+    let chosen_artists: Vec<str> = []
+    if artists.len() > 0 {
+        let a1 = salt % artists.len()
+        chosen_artists.push(artists[a1].clone())
+        if artists.len() > 1 {
+            let step = 1 + (salt / 7) % (artists.len() - 1)
+            let a2 = (a1 + step) % artists.len()
+            if a2 != a1 { chosen_artists.push(artists[a2].clone()) }
+        }
+    }
+    let chosen_songs: Vec<str> = []
+    let si = (salt / 3) % pool.len()
+    chosen_songs.push(pool[si].id.clone())
+    let moods = radio_moods()
+    let mood = moods[(salt / 5) % moods.len()].clone()
+    s.radio.selected_artists = move chosen_artists
+    s.radio.selected_songs = move chosen_songs
+    s.radio.mood = mood
+    s.radio.seed += 1
+    radio_build(mut s)
+}
+
+pub fn radio_play(mut s: State, start: u64, mut cmds: native.Cmds<Msg>) {
+    if s.radio.preview.len() == 0 { radio_build(mut s) }
+    if s.radio.preview.len() == 0 {
+        s.notify("Add artists or songs to tune a radio")
+        return
+    }
+    let list = s.radio.preview.clone()
+    let idx = if start < list.len() { start } else { 0 }
+    let title = radio_title(s)
+    s.radio.show = false
+    s.play_list(list, idx, title, mut cmds)
+    cmds.haptic(.Light)
+}
+
+pub fn radio_save_playlist(mut s: State, mut cmds: native.Cmds<Msg>) {
+    if s.radio.preview.len() == 0 {
+        s.notify("Tune a radio first")
+        return
+    }
+    if s.radio.saved {
+        s.notify("This radio is already saved")
+        return
+    }
+    let name = radio_title(s)
+    let pid = "local-${cmds.time()}"
+    let pl = UserPlaylist { id: pid.clone(), name: name.clone(), is_public: false, created_at: "", tracks: s.radio.preview.clone() }
+    let out: Vec<UserPlaylist> = [pl]
+    for p in s.playlists { out.push(p.clone()) }
+    s.playlists = move out
+    let tracks_json = "["
+    let first = true
+    for v in s.radio.preview {
+        if !first { tracks_json.push(",") }
+        tracks_json.push(video_json(v.clone()))
+        first = false
+    }
+    tracks_json.push("]")
+    if s.token.len() > 0 {
+        let body = "{\"name\":${native.quoted(name.clone())},\"isPublic\":false,\"tracks\":$tracks_json}"
+        s.queue_req("create_playlist", "${API_BASE}/playlists", "POST", body, true, pid.clone())
+    }
+    s.load_library(mut cmds)
+    s.radio.saved = true
+    s.notify("Saved radio to \"$name\"")
+    cmds.haptic(.Success)
+}
+
+priv fn radio_artist_list(s: State, mut v: native.View<Msg>) {
+    let q = s.radio.query.trim().ascii_lower_str()
+    let all = radio_artists(s)
+    let filtered: Vec<str> = []
+    for a in all {
+        if q.len() == 0 || a.ascii_lower_str().contains(q) { filtered.push(a.clone()) }
+    }
+    if filtered.len() == 0 {
+        empty_state(mut v, "radio_artists_empty", "No artists found", "Like or play songs to add artists to your radio pool.")
+        return
+    }
+    v.col("radio_artist_list", native.Style { gap: 6.0 }) { v =>
+        for i in 0..filtered.len() {
+            let name = filtered[i].clone()
+            let active = radio_is_artist_selected(s, name.clone())
+            let count = radio_artist_count(s, name.clone())
+            v.row("ra_$i", native.Style { dir: .Row, align: .Center, gap: 12.0, padding_x: 12.0, padding_y: 8.0, radius: 12.0, background: if active { GREEN.fade(0.18) } else { CARD_BG }, border_width: 1.0, border_color: if active { GREEN.fade(0.7) } else { SEP }, press_opacity: 0.78, press_scale: 0.985 }) { v =>
+                v.on_press(.RadioToggleArtist(name.clone()))
+                avatar(mut v, "av", "", name.clone(), 40.0)
+                v.col("meta", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                    v.lines("n", name.clone(), 1, native.Style { font_size: 14.0, weight: .Bold, color: WHITE })
+                    v.text("c", plural(count, "track", "tracks"), native.Style { font_size: 11.5, color: MUTED })
+                }
+                icon(mut v, "chk", if active { "check_circle" } else { "add_circle" }, 22.0, if active { GREEN } else { MUTED })
+            }
+        }
+    }
+}
+
+priv fn radio_song_list(s: State, mut v: native.View<Msg>) {
+    let q = s.radio.query.trim().ascii_lower_str()
+    let filtered: Vec<Video> = []
+    for video in radio_pool(s) {
+        if q.len() == 0 || video.title.ascii_lower_str().contains(q) || video.artist.ascii_lower_str().contains(q) {
+            filtered.push(video.clone())
+        }
+    }
+    if filtered.len() == 0 {
+        empty_state(mut v, "radio_songs_empty", "No songs found", "Try another search or add songs to your library.")
+        return
+    }
+    v.col("radio_song_list", native.Style { gap: 6.0 }) { v =>
+        for i in 0..filtered.len() {
+            let video = filtered[i].clone()
+            let active = radio_is_song_selected(s, video.id.clone())
+            v.row("rs_$i", native.Style { dir: .Row, align: .Center, gap: 12.0, padding_x: 10.0, padding_y: 7.0, radius: 12.0, background: if active { GREEN.fade(0.18) } else { CARD_BG }, border_width: 1.0, border_color: if active { GREEN.fade(0.7) } else { SEP }, press_opacity: 0.78, press_scale: 0.985 }) { v =>
+                v.on_press(.RadioToggleSong(video.id.clone()))
+                artwork(mut v, "art", video.art(), 44.0, 6.0)
+                v.col("meta", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                    v.lines("t", video.title.clone(), 1, native.Style { font_size: 13.5, weight: .Bold, color: WHITE })
+                    v.lines("a", video.artist.clone(), 1, native.Style { font_size: 11.5, color: MUTED })
+                }
+                icon(mut v, "chk", if active { "check_circle" } else { "add_circle" }, 22.0, if active { GREEN } else { MUTED })
+            }
+        }
+    }
+}
+
+priv fn radio_mood_list(s: State, mut v: native.View<Msg>) {
+    let moods = radio_moods()
+    v.col("radio_moods", native.Style { gap: 8.0 }) { v =>
+        for i in 0..moods.len() {
+            let key = moods[i].clone()
+            let active = s.radio.mood == key
+            v.row("rm_$key", native.Style { dir: .Row, align: .Center, gap: 12.0, padding_x: 12.0, padding_y: 11.0, radius: 12.0, background: if active { GREEN.fade(0.18) } else { CARD_BG }, border_width: 1.0, border_color: if active { GREEN.fade(0.7) } else { SEP }, press_opacity: 0.78, press_scale: 0.985 }) { v =>
+                v.on_press(.RadioMood(key.clone()))
+                v.col("ic", native.Style { width: 40.0, height: 40.0, radius: 20.0, align: .Center, justify: .Center, background: if active { GREEN.fade(0.3) } else { SURFACE } }) { v =>
+                    icon(mut v, "i", radio_mood_icon(key.clone()), 19.0, if active { GREEN } else { MUTED })
+                }
+                v.col("meta", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                    v.text("n", radio_mood_name(key.clone()), native.Style { font_size: 14.0, weight: .Bold, color: if active { GREEN } else { WHITE } })
+                    v.lines("d", radio_mood_desc(key.clone()), 2, native.Style { font_size: 11.5, color: MUTED, line_height: 15.0 })
+                }
+                icon(mut v, "chk", if active { "check_circle" } else { "circle" }, 21.0, if active { GREEN } else { MUTED })
+            }
+        }
+    }
+}
+
+priv fn radio_preview_list(s: State, mut v: native.View<Msg>) {
+    let preview = s.radio.preview.clone()
+    let shown = if preview.len() < 8 { preview.len() } else { 8u64 }
+    v.col("radio_preview", native.Style { gap: 8.0 }) { v =>
+        v.row("pv_head", native.Style { dir: .Row, align: .Center, gap: 8.0, padding_top: 4.0 }) { v =>
+            v.col("meta", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+                v.text("t", "Up next", native.Style { font_size: 16.0, weight: .Heavy, color: WHITE })
+                v.text("s", "${plural(preview.len(), "track", "tracks")} · refresh for a new mix", native.Style { font_size: 11.5, color: MUTED })
+            }
+        }
+        v.col("pv_list", native.Style { gap: 4.0 }) { v =>
+            for i in 0..shown {
+                let video = preview[i].clone()
+                v.row("pv_$i", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_x: 8.0, padding_y: 6.0, radius: 10.0, background: CARD_BG, press_opacity: 0.75, press_scale: 0.985 }) { v =>
+                    v.on_press(.RadioPlayAt(i))
+                    v.text("n", "${i + 1}", native.Style { width: 20.0, font_size: 11.5, weight: .Bold, color: MUTED, text_align: .Center })
+                    artwork(mut v, "art", video.art(), 40.0, 5.0)
+                    v.col("meta", native.Style { flex: 1.0, gap: 1.0 }) { v =>
+                        v.lines("t", video.title.clone(), 1, native.Style { font_size: 13.0, weight: .Bold, color: WHITE })
+                        v.lines("a", video.artist.clone(), 1, native.Style { font_size: 11.0, color: MUTED })
+                    }
+                    icon(mut v, "pl", "play", 16.0, MUTED)
+                }
+            }
+        }
+        if preview.len() > shown {
+            v.text("pv_more", "+${preview.len() - shown} more tracks in this radio", native.Style { font_size: 11.5, color: MUTED, padding_left: 4.0 })
+        }
+    }
+}
+
+pub fn radio_screen(s: State, mut v: native.View<Msg>) {
+    let top = v.env.top
+    let bottom = v.env.bottom
+    let built = s.radio.built && s.radio.preview.len() > 0
+    let page_y = v.spring_from("radio_in_y", 16.0, 0.0, native.SMOOTH)
+    let page_o = v.spring_from("radio_in_o", 0.86, 1.0, native.SMOOTH)
+    let tab = s.radio.tab.clone()
+    let station = radio_title(s)
+    let summary = radio_seed_summary(s)
+    let seed_count = radio_selection_count(s)
+    let breath = breath_wave(v.time())
+    v.col("radio_root", native.Style { flex: 1.0, background: BLACK, padding_top: top, move_y: page_y, opacity: page_o }) { v =>
+        v.row("radio_head", native.Style { dir: .Row, align: .Center, gap: 10.0, padding_left: 8.0, padding_right: 12.0, height: 54.0 }) { v =>
+            v.col("back", native.Style { width: 42.0, height: 42.0, align: .Center, justify: .Center, press_opacity: 0.6 }) { v =>
+                v.on_press(.CloseRadioBuilder)
+                icon(mut v, "i", "arrow_back", 24.0, WHITE)
+            }
+            v.col("meta", native.Style { flex: 1.0, gap: 1.0 }) { v =>
+                v.text("t", "Radio Builder", native.Style { font_size: 21.0, weight: .Heavy, color: WHITE })
+                v.lines("s", summary, 1, native.Style { font_size: 11.5, color: MUTED })
+            }
+            if seed_count > 0 || s.radio.mood != "balanced" || s.radio.query.len() > 0 {
+                v.col("radio_reset", native.Style { padding_x: 12.0, padding_y: 7.0, radius: 15.0, background: FIELD_BG, press_opacity: 0.7 }) { v =>
+                    v.on_press(.RadioClear)
+                    v.text("l", "Reset", native.Style { font_size: 12.0, weight: .Bold, color: WHITE })
+                }
+            }
+        }
+        v.scroll("radio_scroll", native.Style { flex: 1.0, padding_bottom: 18.0 }) { v =>
+            v.col("radio_body", native.Style { padding_left: 16.0, padding_right: 16.0, gap: 14.0 }) { v =>
+                v.col("radio_hero", native.Style { padding: 16.0, radius: 16.0, background: BLOOD_DEEP, gradient_to: SURFACE, gradient_angle: 150.0, border_width: 1.0, border_color: BLOOD_DEEP.fade(0.9), gap: 7.0 }) { v =>
+                    v.row("kicker", native.Style { dir: .Row, align: .Center, gap: 7.0 }) { v =>
+                        icon(mut v, "i", "radio", 17.0, BLOOD_GLOSS)
+                        v.text("l", "YOUR STATION", native.Style { font_size: 10.5, weight: .Bold, color: BLOOD_GLOSS, letter_spacing: 0.8 })
+                    }
+                    v.lines("radio_hero_title", if built { station.clone() } else { "Build your own radio" }, 2, native.Style { font_size: 21.0, weight: .Heavy, color: WHITE, line_height: 26.0 })
+                    v.lines("radio_hero_sub", if built { "${plural(s.radio.preview.len(), "track", "tracks")} · ${radio_mood_name(s.radio.mood.clone())} mood" } else { "Pick artists, songs or a mood and we'll blend a station around them." }, 2, native.Style { font_size: 12.5, color: MUTED, line_height: 18.0 })
+                    v.row("radio_hero_actions", native.Style { dir: .Row, align: .Center, gap: 8.0, padding_top: 2.0 }) { v =>
+                        v.row("radio_surprise", native.Style { dir: .Row, align: .Center, gap: 6.0, height: 34.0, padding_x: 12.0, radius: 17.0, background: BLOOD_BRIGHT.fade(0.2 + breath * 0.12), border_width: 1.0, border_color: BLOOD_BRIGHT.fade(0.55 + breath * 0.25), press_opacity: 0.78, press_scale: 0.95 }) { v =>
+                            v.on_press(.RadioSurprise)
+                            icon(mut v, "i", "auto_awesome", 16.0, BLOOD_GLOSS)
+                            v.text("l", "Surprise me", native.Style { font_size: 12.0, weight: .Bold, color: WHITE })
+                        }
+                        if built {
+                            v.row("radio_saved_tag", native.Style { dir: .Row, align: .Center, gap: 5.0, height: 34.0, padding_x: 10.0 }) { v =>
+                                icon(mut v, "i", if s.radio.saved { "check_circle" } else { "circle" }, 15.0, if s.radio.saved { GREEN } else { MUTED })
+                                v.text("l", if s.radio.saved { "Saved" } else { "Not saved" }, native.Style { font_size: 11.5, weight: .Bold, color: if s.radio.saved { GREEN } else { MUTED } })
+                            }
+                        }
+                    }
+                }
+                v.row("radio_tabs", native.Style { dir: .Row, align: .Center, gap: 8.0 }) { v =>
+                    pill(mut v, "tab_artists", "Artists ${s.radio.selected_artists.len()}", tab == "artists", .RadioTab("artists"))
+                    pill(mut v, "tab_songs", "Songs ${s.radio.selected_songs.len()}", tab == "songs", .RadioTab("songs"))
+                    pill(mut v, "tab_moods", "Moods", tab == "moods", .RadioTab("moods"))
+                }
+                if tab != "moods" {
+                    let ph = if tab == "artists" { "Find an artist" } else { "Find a song or artist" }
+                    v.row("radio_search", native.Style { dir: .Row, align: .Center, gap: 8.0, height: 42.0, radius: 6.0, background: SURFACE, padding_left: 12.0, padding_right: 4.0 }) { v =>
+                        icon(mut v, "i", "search", 19.0, MUTED)
+                        v.field("q", s.radio.query.clone(), native.Field { placeholder: ph.clone(), placeholder_color: MUTED, keyboard: .Search, return_key: .Search, capitalize: .None, autocorrect: false, tint: GREEN }, native.Style { flex: 1.0, height: 40.0, font_size: 13.5, weight: .Semibold, color: WHITE }) { move t => .RadioQuery(move t) }
+                        if s.radio.query.len() > 0 {
+                            v.col("clear", native.Style { width: 34.0, height: 34.0, align: .Center, justify: .Center }) { v =>
+                                v.on_press(.RadioQuery(""))
+                                icon(mut v, "i", "close", 17.0, MUTED)
+                            }
+                        }
+                    }
+                }
+                if tab == "artists" {
+                    radio_artist_list(s, mut v)
+                } else if tab == "songs" {
+                    radio_song_list(s, mut v)
+                } else {
+                    radio_mood_list(s, mut v)
+                }
+                if built { radio_preview_list(s, mut v) }
+            }
+        }
+        v.col("radio_bar_wrap", native.Style { padding_left: 16.0, padding_right: 16.0, padding_top: 10.0, padding_bottom: bottom + 12.0 }) { v =>
+            if built {
+                v.row("radio_bar", native.Style { dir: .Row, align: .Center, gap: 8.0 }) { v =>
+                    v.col("radio_refresh", native.Style { width: 46.0, height: 46.0, radius: 23.0, align: .Center, justify: .Center, background: SURFACE, border_width: 1.0, border_color: SEP, press_opacity: 0.75, press_scale: 0.92 }) { v =>
+                        v.on_press(.RadioRefresh)
+                        icon(mut v, "i", "refresh", 20.0, WHITE)
+                    }
+                    v.col("radio_save", native.Style { width: 46.0, height: 46.0, radius: 23.0, align: .Center, justify: .Center, background: if s.radio.saved { GREEN.fade(0.2) } else { SURFACE }, border_width: 1.0, border_color: if s.radio.saved { GREEN } else { SEP }, press_opacity: 0.75, press_scale: 0.92 }) { v =>
+                        v.on_press(.RadioSavePlaylist)
+                        icon(mut v, "i", if s.radio.saved { "check_circle" } else { "plus" }, 20.0, if s.radio.saved { GREEN } else { WHITE })
+                    }
+                    v.row("radio_play", native.Style { flex: 1.0, dir: .Row, align: .Center, justify: .Center, gap: 7.0, height: 46.0, radius: 23.0, background: GREEN, press_opacity: 0.85, press_scale: 0.97 }) { v =>
+                        v.on_press(.RadioPlay)
+                        icon(mut v, "i", "play", 18.0, ON_ACCENT)
+                        v.text("l", "Play radio", native.Style { font_size: 14.5, weight: .Bold, color: ON_ACCENT })
+                    }
+                }
+            } else {
+                v.row("radio_tune", native.Style { dir: .Row, align: .Center, justify: .Center, gap: 8.0, height: 48.0, radius: 24.0, background: GREEN, gradient_to: BLOOD_DEEP, gradient_angle: 180.0, press_opacity: 0.85, press_scale: 0.97 }) { v =>
+                    v.on_press(.RadioTune)
+                    icon(mut v, "i", "auto_awesome", 18.0, ON_ACCENT)
+                    v.text("l", "Tune radio", native.Style { font_size: 14.5, weight: .Bold, color: ON_ACCENT })
+                }
+            }
+        }
+    }
+}

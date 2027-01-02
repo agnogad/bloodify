@@ -163,6 +163,20 @@ pub struct StatsState {
 }
 
 @derive(Eq, std.Json)
+pub struct RadioUi {
+    show: bool = false
+    query: str = ""
+    tab: str = "artists"
+    selected_artists: Vec<str> = []
+    selected_songs: Vec<str> = []
+    mood: str = "balanced"
+    built: bool = false
+    saved: bool = false
+    seed: u64 = 0
+    preview: Vec<Video> = []
+}
+
+@derive(Eq, std.Json)
 pub struct ScrobbleEntry {
     video: Video = Video {}
     listened_at: u64 = 0
@@ -520,6 +534,7 @@ pub struct State {
     lyrics: LyricsUi = LyricsUi {}
     lyrics_cache: Vec<LyricsCacheEntry> = []
     stats: StatsState = StatsState {}
+    radio: RadioUi = RadioUi {}
     scrobble: ScrobbleUi = ScrobbleUi {}
     sponsor: SponsorUi = SponsorUi {}
     dislike: DislikeUi = DislikeUi {}
