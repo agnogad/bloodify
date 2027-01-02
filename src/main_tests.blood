@@ -1192,6 +1192,52 @@ test "lyrics sync offset shifts the active line and resets" {
     assert t.text("root_layer/nav/sheet/lyrics_root/lyrics_sync/val") == "-0.5s"
 }
 
+test "lyrics lines seek on tap and font size cycles" {
+    let s = initial_state()
+    let v1 = Video { id: "seekl1", title: "Seek Lyric", artist: "Artist", duration: "3:00" }
+    s.player.queue = [v1.clone()]
+    s.player.index = 0
+    s.player.playing = true
+    s.player.loading = false
+    s.player.audio_url = "https://example.com/seekl1.m4a"
+    s.player.duration = 180.0
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.tap("root_layer/nav/main/tabs/home/page/mini_wrap/mini_card/mini_row/tap")
+    t.tap("root_layer/nav/main/player/player_root/bottom_bar/lyrics")
+    t.reply("http", 200, "{\"syncedLyrics\":\"[00:00.50]First line\\n[00:10.00]Second line\",\"instrumental\":false}")
+    assert t.has("root_layer/nav/sheet/lyrics_root/lyrics_head/lyrics_font")
+    t.tap("root_layer/nav/sheet/lyrics_root/lyrics_scroll/lyrics_lines/ll_1")
+    assert t.app.state.player.position > 9.9
+    assert t.app.state.player.position < 10.1
+    assert t.app.state.lyrics.active_line == 1
+    t.tap("root_layer/nav/sheet/lyrics_root/lyrics_head/lyrics_font")
+    assert t.app.state.lyrics_font_level == 2
+    assert t.app.state.toast == "Lyrics text: Large"
+    assert t.called("storage", "set").contains("youtify_lyrics_font_v1")
+    t.tap("root_layer/nav/sheet/lyrics_root/lyrics_head/lyrics_font")
+    assert t.app.state.lyrics_font_level == 0
+    assert t.app.state.toast == "Lyrics text: Small"
+    assert t.text("root_layer/nav/sheet/lyrics_root/lyrics_scroll/lyrics_lines/ll_1") == "Second line"
+}
+
+test "home quick picks refresh and play all" {
+    let t = native.Test.open<State, Msg>(initial_state(), draw, on)
+    let base = "root_layer/nav/main/tabs/home/page/stack/base/home_scroll/inner"
+    assert t.has("${base}/quick_picks_head/refresh")
+    assert t.has("${base}/quick_picks/qpr0/qp_0")
+    let first = quick_picks_for(t.app.state, t.app.state.quick_pick_seed)[0].id.clone()
+    t.tap("${base}/quick_picks_head/refresh")
+    assert t.app.state.quick_pick_seed == 1
+    assert t.app.state.toast == "Quick picks refreshed"
+    let next = quick_picks_for(t.app.state, t.app.state.quick_pick_seed)
+    assert next[0].id != first
+    t.tap("${base}/quick_picks_head/play_all")
+    assert t.app.state.player.queue_title == "Quick picks"
+    assert t.app.state.player.queue.len() == 6
+    assert t.app.state.player.queue[0].id == next[0].id
+    assert t.app.state.player.playing
+}
+
 test "queue tools sort, dedupe and clear upcoming" {
     let s = initial_state()
     let a = Video { id: "qt1", title: "Zeta", artist: "B Artist", duration: "3:00" }

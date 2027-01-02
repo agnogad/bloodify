@@ -378,6 +378,9 @@ pub struct State {
     loaded_stats: bool = false
     loaded_lyrics: bool = false
     loaded_pins: bool = false
+    loaded_lyrics_font: bool = false
+    lyrics_font_level: u64 = 1
+    quick_pick_seed: u64 = 0
     anim_tick: u64 = 0
     tab: u64 = 0
     tab_prev: u64 = 0
@@ -926,6 +929,16 @@ pub fn State.toggle_play(mut s: State, mut cmds: native.Cmds<Msg>) {
             }
         }
     }
+    s.save_player(mut cmds)
+}
+
+pub fn State.seek_to(mut s: State, seconds: f32, mut cmds: native.Cmds<Msg>) {
+    let dur = if s.player.duration > 0.0 { s.player.duration } else { parse_duration(current_duration(s)) }
+    let at = if seconds < 0.0 { 0.0 } else if dur > 0.0 && seconds > dur { dur } else { seconds }
+    s.player.position = at
+    s.player.ended_seen = false
+    let args = "[$at]"
+    cmds.call("audio", "seek", args)
     s.save_player(mut cmds)
 }
 

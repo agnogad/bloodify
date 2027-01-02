@@ -963,6 +963,32 @@ pub fn reset_lyrics_offset(mut s: State, mut cmds: native.Cmds<Msg>) {
     cmds.haptic(.Light)
 }
 
+pub fn lyrics_font_scale(level: u64) -> f32 {
+    if level == 0 { 0.86 } else if level == 2 { 1.2 } else { 1.0 }
+}
+
+pub fn lyrics_font_label(level: u64) -> str {
+    if level == 0 { "Small" } else if level == 2 { "Large" } else { "Medium" }
+}
+
+pub fn cycle_lyrics_font(mut s: State, mut cmds: native.Cmds<Msg>) {
+    s.lyrics_font_level = (s.lyrics_font_level + 1) % 3
+    cmds.save("youtify_lyrics_font_v1", "${s.lyrics_font_level}")
+    s.notify("Lyrics text: ${lyrics_font_label(s.lyrics_font_level)}")
+    cmds.animate()
+    cmds.haptic(.Select)
+}
+
+pub fn seek_lyrics_line(mut s: State, idx: u64, mut cmds: native.Cmds<Msg>) {
+    if !s.lyrics.synced || idx >= s.lyrics.lines.len() { return }
+    let target = s.lyrics.lines[idx].time - s.lyrics.offset
+    s.seek_to(if target < 0.0 { 0.0 } else { target }, mut cmds)
+    s.lyrics.active_line = -2
+    sync_lyrics_scroll(mut s, mut cmds)
+    cmds.animate()
+    cmds.haptic(.Select)
+}
+
 pub fn sync_lyrics_scroll(mut s: State, mut cmds: native.Cmds<Msg>) {
     if s.sheet != "lyrics" || !s.lyrics.synced || s.lyrics.lines.len() == 0 { return }
     let active = -1i64
@@ -972,7 +998,7 @@ pub fn sync_lyrics_scroll(mut s: State, mut cmds: native.Cmds<Msg>) {
     if active >= 0 && active != s.lyrics.active_line {
         s.lyrics.active_line = active
         let line = if active > 3 { active - 3 } else { 0 }
-        let y = line.to_f32() * 48.0
+        let y = line.to_f32() * 48.0 * lyrics_font_scale(s.lyrics_font_level)
         cmds.scroll_to("root_layer/nav/sheet/lyrics_root/lyrics_scroll", y)
     }
 }
@@ -1028,6 +1054,11 @@ pub fn lyrics_sheet(s: State, mut v: native.View<Msg>) {
                 v.lines("s", sub, 1, native.Style { font_size: 12.0, color: MUTED })
             }
             if has {
+                let font_sc = v.spring("lyrics_font_sc", 1.0, native.SNAPPY)
+                v.col("lyrics_font", native.Style { width: 36.0, height: 34.0, radius: 17.0, align: .Center, justify: .Center, background: FIELD_BG, scale: font_sc, press_opacity: 0.65, press_scale: 0.88 }) { v =>
+                    v.on_press(.LyricsFontCycle)
+                    v.text("l", "Aa", native.Style { font_size: 13.5 + s.lyrics_font_level.to_f32() * 1.5, weight: .Heavy, color: MUTED.mix(WHITE, 0.5) })
+                }
                 let share_sc = v.spring("lyrics_share_sc", 1.0, native.SNAPPY)
                 v.col("share_lyrics", native.Style { width: 34.0, height: 34.0, align: .Center, justify: .Center, scale: share_sc, press_opacity: 0.55, press_scale: 0.86 }) { v =>
                     v.on_press(.ShareLyrics)
@@ -1090,6 +1121,7 @@ pub fn lyrics_sheet(s: State, mut v: native.View<Msg>) {
                 v.text("s", "This track has no lyrics.", native.Style { font_size: 12.0, color: MUTED })
             }
         } else if s.lyrics.synced {
+            let fscale = lyrics_font_scale(s.lyrics_font_level)
             let active = -1i64
             for i in 0..s.lyrics.lines.len() {
                 if s.lyrics.lines[i].time <= s.player.position + s.lyrics.offset { active = i.to_i64() }
@@ -1102,17 +1134,18 @@ pub fn lyrics_sheet(s: State, mut v: native.View<Msg>) {
                         let line_tone = v.spring("lyr_tone_$i", if is_active { 1.0 } else { 0.0 }, native.SMOOTH)
                         let line_x = v.spring("lyr_x_$i", if is_active { 0.0 } else { 7.0 }, native.SNAPPY)
                         let line_sc = v.spring("lyr_sc_$i", if is_active { 1.0 } else { 0.97 }, native.SMOOTH)
-                        v.text("ll_$i", line.text.clone(), native.Style { font_size: 15.5 + line_tone * 2.5, weight: if is_active { .Heavy } else { .Medium }, color: MUTED.mix(WHITE, line_tone), line_height: 23.0, padding_x: 10.0, padding_y: 6.0, radius: 8.0, background: BLOOD_BRIGHT.fade(line_tone * 0.13), move_x: line_x, scale: line_sc })
+                        v.press_lines("ll_$i", line.text.clone(), 0, .SeekLyric(i), native.Style { font_size: (15.5 + line_tone * 2.5) * fscale, weight: if is_active { .Heavy } else { .Medium }, color: MUTED.mix(WHITE, line_tone), line_height: 23.0 * fscale, padding_x: 10.0, padding_y: 6.0, radius: 8.0, background: BLOOD_BRIGHT.fade(line_tone * 0.13), move_x: line_x, scale: line_sc, press_opacity: 0.8 })
                     }
                 }
             }
         } else if s.lyrics.plain.len() > 0 {
+            let fscale = lyrics_font_scale(s.lyrics_font_level)
             v.scroll("lyrics_plain_scroll", native.Style { flex: 1.0, padding_bottom: 26.0 }) { v =>
                 v.col("lyrics_plain", native.Style { padding_x: 22.0, padding_top: 8.0, gap: 10.0 }) { v =>
                     for i in 0..s.lyrics.plain.len() {
                         let lp_y = v.spring_from("lp_y_$i", 10.0, 0.0, native.SMOOTH)
                         let lp_o = v.spring_from("lp_o_$i", 0.45, 1.0, native.SMOOTH)
-                        v.text("lp_$i", s.lyrics.plain[i].clone(), native.Style { font_size: 15.0, color: WHITE, line_height: 23.0, move_y: lp_y, opacity: lp_o })
+                        v.text("lp_$i", s.lyrics.plain[i].clone(), native.Style { font_size: 15.0 * fscale, color: WHITE, line_height: 23.0 * fscale, move_y: lp_y, opacity: lp_o })
                     }
                 }
             }

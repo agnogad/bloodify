@@ -135,6 +135,126 @@ priv fn shelf(s: State, key: str, title_text: str, albums: Vec<MusicAlbum>, see_
     })
 }
 
+pub fn quick_pick_pool(s: State) -> Vec<Video> {
+    let pool: Vec<Video> = []
+    let seen: Vec<str> = []
+    for v in s.favorites {
+        if pool.len() >= 24 { break }
+        let dup = false
+        for id in seen { if id == v.id { dup = true } }
+        if !dup { seen.push(v.id.clone()); pool.push(v.clone()) }
+    }
+    for v in s.search.recent_tracks {
+        if pool.len() >= 24 { break }
+        let dup = false
+        for id in seen { if id == v.id { dup = true } }
+        if !dup { seen.push(v.id.clone()); pool.push(v.clone()) }
+    }
+    for v in s.recent {
+        if pool.len() >= 24 { break }
+        let dup = false
+        for id in seen { if id == v.id { dup = true } }
+        if !dup { seen.push(v.id.clone()); pool.push(v.clone()) }
+    }
+    for v in s.catalog {
+        if pool.len() >= 24 { break }
+        let dup = false
+        for id in seen { if id == v.id { dup = true } }
+        if !dup { seen.push(v.id.clone()); pool.push(v.clone()) }
+    }
+    pool
+}
+
+priv fn quick_pick_step(n: u64) -> u64 {
+    if n <= 1 { return 1 }
+    let steps: Vec<u64> = [5, 7, 3, 11, 13, 17, 19, 23]
+    for step in steps {
+        let a = step
+        let b = n
+        while b != 0 {
+            let t = a % b
+            a = b
+            b = t
+        }
+        if a == 1 { return step % n }
+    }
+    1
+}
+
+pub fn quick_picks_for(s: State, seed: u64) -> Vec<Video> {
+    let pool = quick_pick_pool(s)
+    let n = pool.len()
+    if n == 0 { return [] }
+    let count = if n < 6 { n } else { 6u64 }
+    let start = seed % n
+    let step = quick_pick_step(n)
+    let out: Vec<Video> = []
+    for i in 0..count {
+        out.push(pool[(start + i * step) % n].clone())
+    }
+    out
+}
+
+pub fn quick_picks_section(s: State, mut v: native.View<Msg>) {
+    let picks = quick_picks_for(s, s.quick_pick_seed)
+    if picks.len() == 0 { return }
+    let refresh_sc = v.spring("qp_refresh_sc", 1.0, native.SNAPPY)
+    let play_sc = v.spring("qp_play_sc", 1.0, native.SNAPPY)
+    v.row("quick_picks_head", native.Style { dir: .Row, align: .Center, gap: 8.0, padding_left: 18.0, padding_right: 14.0, padding_top: 12.0, padding_bottom: 8.0 }) { v =>
+        v.col("meta", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+            v.text("t", "Quick picks", native.Style { font_size: 19.0, weight: .Heavy, color: WHITE })
+            v.text("s", "Made for you · ${picks.len()} songs", native.Style { font_size: 11.5, color: MUTED })
+        }
+        v.col("refresh", native.Style { width: 34.0, height: 34.0, radius: 17.0, background: FIELD_BG, align: .Center, justify: .Center, scale: refresh_sc, press_opacity: 0.65, press_scale: 0.86 }) { v =>
+            v.on_press(.RefreshQuickPicks)
+            icon(mut v, "i", "refresh", 18.0, WHITE)
+        }
+        v.row("play_all", native.Style { dir: .Row, align: .Center, gap: 5.0, padding_left: 11.0, padding_right: 13.0, height: 34.0, radius: 17.0, background: GREEN.fade(0.18), border_width: 1.0, border_color: GREEN.fade(0.45), scale: play_sc, press_opacity: 0.75, press_scale: 0.94 }) { v =>
+            v.on_press(.PlayQuickPick(0))
+            icon(mut v, "p", "play", 16.0, GREEN)
+            v.text("l", "Play", native.Style { font_size: 12.0, weight: .Bold, color: GREEN })
+        }
+    }
+    v.col("quick_picks", native.Style { padding_left: 16.0, padding_right: 16.0, padding_bottom: 6.0, gap: 8.0 }) { v =>
+        let i = 0u64
+        while i < picks.len() {
+            v.row("qpr${i / 2}", native.Style { dir: .Row, gap: 8.0 }) { v =>
+                quick_pick_cell(s, picks, s.quick_pick_seed, i, mut v)
+                if i + 1 < picks.len() {
+                    quick_pick_cell(s, picks, s.quick_pick_seed, i + 1, mut v)
+                } else {
+                    v.space("qpe", native.Style { flex: 1.0 })
+                }
+            }
+            i += 2
+        }
+    }
+}
+
+priv fn quick_pick_cell(s: State, picks: Vec<Video>, seed: u64, i: u64, mut v: native.View<Msg>) {
+    let video = picks[i].clone()
+    let y = v.spring_from("qp_in_y_${seed}_$i", 12.0, 0.0, native.SMOOTH)
+    let o = v.spring_from("qp_in_o_${seed}_$i", 0.5, 1.0, native.SMOOTH)
+    let sc = v.spring("qp_press_$i", 1.0, native.SNAPPY)
+    let is_cur = s.is_playing_video(video.id.clone())
+    v.row("qp_$i", native.Style { flex: 1.0, height: 58.0, dir: .Row, align: .Center, gap: 8.0, padding_right: 8.0, radius: 7.0, background: CARD_BG, border_width: 1.0, border_color: if is_cur { GREEN.fade(0.55) } else { SEP.fade(0.75) }, overflow: .Hidden, move_y: y, opacity: o, scale: sc, press_opacity: 0.8, press_scale: 0.97 }) { v =>
+        v.on_press(.PlayQuickPick(i))
+        v.col("art_box", native.Style { width: 50.0, height: 50.0, background: SURFACE }) { v =>
+            artwork(mut v, "art", video.art(), 50.0, 4.0)
+            if is_cur {
+                v.col("eq_bg", native.Style { position: .Absolute, left: 0.0, right: 0.0, top: 0.0, bottom: 0.0, background: native.BLACK.fade(0.45), align: .Center, justify: .Center }) { v =>
+                    playing_bars(mut v, "bars", s.player.playing, 16.0, GREEN)
+                }
+            }
+        }
+        v.col("meta", native.Style { flex: 1.0, gap: 2.0 }) { v =>
+            v.lines("t", video.title.clone(), 1, native.Style { font_size: 12.5, weight: if is_cur { .Heavy } else { .Bold }, color: if is_cur { GREEN } else { WHITE } })
+            v.lines("a", video.artist.clone(), 1, native.Style { font_size: 10.5, color: MUTED })
+        }
+        icon(mut v, "play_ic", "play", 17.0, MUTED)
+    }
+}
+
 pub fn home_screen(s: State, mut v: native.View<Msg>) {
     let top = v.env.top
     let b = breath_wave(v.time())
@@ -147,6 +267,7 @@ pub fn home_screen(s: State, mut v: native.View<Msg>) {
             home_top(s, mut v)
             quick_grid(s, mut v)
             pins_grid(s, mut v)
+            quick_picks_section(s, mut v)
             shelf(s, "mixes", "Your top mixes", top_mix_albums(), .SeeAll("Your top mixes"), mut v)
             shelf(s, "albums", "Albums & playlists", s.albums.clone(), .SeeAll("Albums & playlists"), mut v)
             section_heading(mut v, "recent", "Recently played", "See all", .SeeAll("Recently played"))

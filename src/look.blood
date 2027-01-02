@@ -108,6 +108,7 @@ pub fn icon(mut v: native.View<Msg>, key: str, name: str, size: f32, color: nati
             "lyrics" => v.path("p", "M4 6h16v2H4zm0 5h16v2H4zm0 5h10v2H4z", ICON_FILL)
             "history" => v.path("p", "M13 3a9 9 0 0 0-9 9H1l3.9 3.9L8.8 12H6a7 7 0 1 1 2.1 5l-1.4 1.4A9 9 0 1 0 13 3zm-1 5v5l4.3 2.5.7-1.2-3.5-2V8z", ICON_FILL)
             "stats" => v.path("p", "M4 20V10h4v10zm6 0V4h4v16zm6 0v-7h4v7z", ICON_FILL)
+            "refresh" => v.path("p", "M17.65 6.35A7.95 7.95 0 0 0 12 4a8 8 0 1 0 7.74 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z", ICON_FILL)
             "pause_circle" => {
                 v.circle("c", 12.0, 12.0, 10.0, ICON_FILL)
                 v.path("p", "M8 8h2.5v8H8zm5.5 0H16v8h-2.5z", native.Shape { fill: .Solid(BLACK) })

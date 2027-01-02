@@ -1614,6 +1614,13 @@ pub fn handle_storage(mut s: State, key: str, ok: bool, body: str, mut cmds: nat
             let list = std.json.decode<Vec<Pin>>(body) catch { _ => [] }
             if s.pins.is_empty() { s.pins = move list }
         }
+    } else if key == "lyrics_font" {
+        s.loaded_lyrics_font = true
+        if ok {
+            if body == "0" { s.lyrics_font_level = 0 }
+            else if body == "2" { s.lyrics_font_level = 2 }
+            else if body == "1" { s.lyrics_font_level = 1 }
+        }
     }
     let _ = cmds
 }

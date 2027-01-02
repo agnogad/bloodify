@@ -33,6 +33,8 @@ pub enum Msg {
     OpenPin(u64)
     ClearPins
     StartRadio(Video)
+    RefreshQuickPicks
+    PlayQuickPick(u64)
     // Sheets
     CloseSheet
     DismissSheet
@@ -282,6 +284,8 @@ pub enum Msg {
     ShareLyrics
     LyricsOffsetDelta(f32)
     LyricsOffsetReset
+    LyricsFontCycle
+    SeekLyric(u64)
     LyricsReply(bool, u32, str)
     PlayNext(Video)
 }
@@ -365,6 +369,16 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         .OpenPin(i) => { open_pin(mut s, i, mut cmds) }
         .ClearPins => { clear_pins(mut s, mut cmds) }
         .StartRadio(video) => { start_song_radio(mut s, video, mut cmds) }
+        .RefreshQuickPicks => {
+            s.quick_pick_seed += 1
+            cmds.animate()
+            cmds.haptic(.Select)
+            s.notify("Quick picks refreshed")
+        }
+        .PlayQuickPick(i) => {
+            let picks = quick_picks_for(s, s.quick_pick_seed)
+            if i < picks.len() { s.play_list(picks, i, "Quick picks", mut cmds) }
+        }
         .CloseSheet => { close_sheet(mut s) }
         .DismissSheet => { s.coll.open = false }
         // Sheets
@@ -986,6 +1000,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         }
         .LyricsOffsetDelta(delta) => { adjust_lyrics_offset(mut s, delta, mut cmds) }
         .LyricsOffsetReset => { reset_lyrics_offset(mut s, mut cmds) }
+        .LyricsFontCycle => { cycle_lyrics_font(mut s, mut cmds) }
+        .SeekLyric(i) => { seek_lyrics_line(mut s, i, mut cmds) }
         .LyricsReply(ok, status, body) => { apply_lyrics_reply(mut s, ok, status, body, mut cmds) }
         .PlayNext(video) => {
             s.add_next_in_queue(video.clone(), mut cmds)
@@ -1017,6 +1033,7 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
     if s.booted && !s.loaded_stats { v.call("load_stats", "storage", "get", "[\"youtify_stats_v1\"]") { move r => .StorageLoaded("stats", r.ok, r.body.clone()) } }
     if s.booted && !s.loaded_lyrics { v.call("load_lyrics", "storage", "get", "[\"youtify_lyrics_v1\"]") { move r => .StorageLoaded("lyrics", r.ok, r.body.clone()) } }
     if s.booted && !s.loaded_pins { v.call("load_pins", "storage", "get", "[\"youtify_pins_v1\"]") { move r => .StorageLoaded("pins", r.ok, r.body.clone()) } }
+    if s.booted && !s.loaded_lyrics_font { v.call("load_lyrics_font", "storage", "get", "[\"youtify_lyrics_font_v1\"]") { move r => .StorageLoaded("lyrics_font", r.ok, r.body.clone()) } }
 
     // Pending HTTP requests.
     for req in s.reqs {

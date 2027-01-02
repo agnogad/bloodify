@@ -361,6 +361,21 @@ pub fn View.lines<Msg>(mut v: View<Msg>, key: str, text: str, max: u32, s: Style
     v.close()
 }
 
+pub fn View.press_text<Msg>(mut v: View<Msg>, key: str, text: str, move msg: Msg, s: Style) {
+    v.press_lines(key, text, 0, move msg, s)
+}
+
+pub fn View.press_lines<Msg>(mut v: View<Msg>, key: str, text: str, max: u32, move msg: Msg, s: Style) {
+    let i = v.paragraph(key, s)
+    if max > 0 {
+        v.set_num(i, K_NUMBER_OF_LINES, max.to_f32())
+    }
+    v.set_name(i, K_ELLIPSIZE_MODE, S_TAIL)
+    v.raw("text", text)
+    v.on_press(move msg)
+    v.close()
+}
+
 pub fn View.raw<Msg>(mut v: View<Msg>, key: str, text: str) {
     let i = v.leaf(key, V_RAW_TEXT, Style {})
     v.set_str(i, K_TEXT, text)
